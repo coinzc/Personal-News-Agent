@@ -9,15 +9,17 @@ import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import feedparser
 import httpx
 from bs4 import BeautifulSoup
 
 from app.collectors.base import BaseCollector, CollectedNews, CollectorHTTPError, InvalidFeedError
+from app.utils.url_safety import UnsafeURLError, validate_public_url_async
 
 logger = logging.getLogger(__name__)
+_MAX_REDIRECTS = 5
 
 
 class RSSCollector(BaseCollector):
@@ -66,9 +68,14 @@ class RSSCollector(BaseCollector):
 
     async def _fetch(self, url: str) -> bytes:
         owns = self._client is None
+        resolve_dns = owns
+        try:
+            await validate_public_url_async(url, resolve_dns=resolve_dns)
+        except UnsafeURLError as exc:
+            raise CollectorHTTPError(None, url) from exc
         client = self._client or httpx.AsyncClient(
             timeout=self.timeout,
-            follow_redirects=True,
+            follow_redirects=False,
             headers={
                 "User-Agent": self._USER_AGENT,
                 "Accept": "application/rss+xml, application/atom+xml, text/xml;q=0.9, */*;q=0.8",
@@ -77,7 +84,7 @@ class RSSCollector(BaseCollector):
         try:
             for attempt in range(self.max_retries + 1):
                 try:
-                    response = await client.get(url, timeout=self.timeout, follow_redirects=True)
+                    response = await self._get_with_safe_redirects(client, url, resolve_dns=resolve_dns)
                     status = response.status_code
                     if 400 <= status < 500 and status != 429:
                         raise CollectorHTTPError(status, url)
@@ -89,6 +96,8 @@ class RSSCollector(BaseCollector):
                         return response.content
                 except CollectorHTTPError:
                     raise
+                except UnsafeURLError as exc:
+                    raise CollectorHTTPError(None, url) from exc
                 except (httpx.TimeoutException, httpx.RequestError) as exc:
                     if attempt >= self.max_retries:
                         raise CollectorHTTPError(None, url) from exc
@@ -99,6 +108,23 @@ class RSSCollector(BaseCollector):
         finally:
             if owns:
                 await client.aclose()
+
+    async def _get_with_safe_redirects(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        resolve_dns: bool,
+    ) -> httpx.Response:
+        current_url = url
+        for _ in range(_MAX_REDIRECTS + 1):
+            await validate_public_url_async(current_url, resolve_dns=resolve_dns)
+            response = await client.get(current_url, timeout=self.timeout, follow_redirects=False)
+            if response.status_code in {301, 302, 303, 307, 308} and response.headers.get("location"):
+                current_url = urljoin(current_url, response.headers["location"])
+                continue
+            return response
+        raise CollectorHTTPError(None, url)
 
     @staticmethod
     def _raw_content(entry: Any) -> str:

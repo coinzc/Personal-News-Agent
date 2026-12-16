@@ -70,19 +70,50 @@ class DigestDeliveryService:
         }
         active = [(category, available[category]) for category in _CATEGORY_ORDER if category in available]
         all_rows = [row for _, rows in active for row in rows if isinstance(row, dict)]
+        raw_highlights = payload.get("top_highlights")
+        highlights = (
+            [row for row in raw_highlights if isinstance(row, dict)]
+            if isinstance(raw_highlights, list) and raw_highlights
+            else all_rows[:3]
+        )
         separator = "━━━━━━━━━━━━━━"
+        window_info = payload.get("window")
+        window_label = (
+            str(window_info.get("label"))
+            if isinstance(window_info, dict) and window_info.get("label")
+            else None
+        )
         lines = [
             "今日新闻早报",
             f"{digest.digest_date.isoformat()} 09:00（北京时间）",
-            "",
         ]
+        if window_label:
+            lines.append(f"覆盖时段：{window_label}")
+        lines.append("")
         links: list[dict[str, Any]] = []
         seen_urls: set[str] = set()
         for category, rows in active:
             lines.extend(["", separator, f"{_CATEGORY_EMOJIS[category]} {category}", separator])
-            lines.extend(DigestDeliveryService._format_compact_rows(rows[:3]))
-            for row in rows[:3]:
-                if isinstance(row, dict) and row.get("url") and row["url"] not in seen_urls:
+            lines.extend(DigestDeliveryService._format_compact_rows(rows))
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                row_sources = row.get("sources")
+                if isinstance(row_sources, list) and row_sources:
+                    for src in row_sources:
+                        src_url = str(src.get("url") or "") if isinstance(src, dict) else ""
+                        if src_url and src_url not in seen_urls:
+                            seen_urls.add(src_url)
+                            src_name = str(src.get("name") or "") if isinstance(src, dict) else ""
+                            links.append(
+                                {
+                                    "title": f"{row.get('title', '未命名新闻')}（{src_name}）"
+                                    if src_name and len(row_sources) > 1
+                                    else row.get("title", "未命名新闻"),
+                                    "url": src_url,
+                                }
+                            )
+                elif row.get("url") and row["url"] not in seen_urls:
                     seen_urls.add(str(row["url"]))
                     links.append(row)
         if not all_rows:
@@ -96,7 +127,7 @@ class DigestDeliveryService:
         lines.extend(["", separator, "今日最值得关注的 3 件事", separator])
         top_titles = [
             f"{index}. {_clean_display_text(row.get('title'), fallback='未命名新闻')}"
-            for index, row in enumerate(all_rows[:3], 1)
+            for index, row in enumerate(highlights[:3], 1)
         ]
         lines.extend(top_titles or ["暂无可用新闻"])
         if links:
@@ -114,13 +145,28 @@ class DigestDeliveryService:
     def _format_compact_rows(rows: Iterable[dict[str, Any]]) -> list[str]:
         lines: list[str] = []
         for index, row in enumerate(rows, 1):
+            source_names: list[str] = []
+            raw_sources = row.get("sources")
+            if isinstance(raw_sources, list) and raw_sources:
+                source_names = [
+                    str(src.get("name"))
+                    for src in raw_sources
+                    if isinstance(src, dict) and src.get("name")
+                ]
+            source_label = " / ".join(source_names) if source_names else str(row.get("source_name", "未知来源"))
             lines.extend(
                 [
                     f"{index}. {_clean_display_text(row.get('title'), fallback='未命名新闻')}",
                     f"   {_clean_display_text(row.get('summary'), fallback='暂无摘要')}",
-                    f"   时间：{row.get('published_at', '时间未知')}｜来源：{row.get('source_name', '未知来源')}",
                 ]
             )
+            if row.get("why_it_matters"):
+                lines.append(f"   💡 影响研判：{_clean_display_text(row.get('why_it_matters'), fallback='')}")
+            if row.get("source_perspectives"):
+                lines.append(f"   🔍 多源视角：{_clean_display_text(row.get('source_perspectives'), fallback='')}")
+            if row.get("historical_context"):
+                lines.append(f"   🕰️ 脉络延续：{_clean_display_text(row.get('historical_context'), fallback='')}")
+            lines.append(f"   时间：{row.get('published_at', '时间未知')}｜来源：{source_label}")
         return lines
 
     async def send_daily_digest(self, digest: DailyDigest, recipient: str) -> bool:

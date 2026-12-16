@@ -79,6 +79,24 @@ class SummarizeNewsArgs(BaseModel):
     news_id: UUID
 
 
+class SemanticSearchNewsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=1, max_length=300)
+    days: int = Field(default=30, ge=1, le=365)
+    category: str | None = Field(default=None, max_length=64)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class EventTimelineArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str | None = Field(default=None, max_length=300)
+    event_id: UUID | None = None
+    days: int = Field(default=30, ge=1, le=365)
+    limit: int = Field(default=8, ge=1, le=30)
+
+
 class NewsToolService(Protocol):
     """Business service contract implemented outside the Agent layer."""
 
@@ -212,10 +230,36 @@ def build_news_tool_registry(service: NewsToolService) -> ToolRegistry:
     async def summarize_news(args: SummarizeNewsArgs) -> Any:
         return _jsonable(await service.summarize_news(args.news_id))
 
+    async def semantic_search_news(args: SemanticSearchNewsArgs) -> Any:
+        method = getattr(service, "semantic_search_news", None)
+        if method is None:
+            return _jsonable(await service.search_news(args.query, args.category, args.limit))
+        return _jsonable(
+            await method(args.query, days=args.days, category=args.category, limit=args.limit)
+        )
+
+    async def get_event_timeline(args: EventTimelineArgs) -> Any:
+        if args.event_id is None and not (args.query and args.query.strip()):
+            raise ToolExecutionError("query or event_id is required")
+        method = getattr(service, "get_event_timeline", None)
+        if method is None:
+            return _jsonable(await service.search_events(args.query or "", None, args.limit))
+        return _jsonable(
+            await method(query=args.query, event_id=args.event_id, days=args.days, limit=args.limit)
+        )
+
     registry = ToolRegistry()
     registry.register(
         ToolSpec(
             "search_news", "Search news by keywords, optionally filtered by category.", SearchNewsArgs, search_news
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "semantic_search_news",
+            "Semantically search recent news using vector embeddings across languages and phrasing.",
+            SemanticSearchNewsArgs,
+            semantic_search_news,
         )
     )
     registry.register(
@@ -231,6 +275,14 @@ def build_news_tool_registry(service: NewsToolService) -> ToolRegistry:
     )
     registry.register(
         ToolSpec("search_events", "Search clustered events by keywords and category.", SearchEventsArgs, search_events)
+    )
+    registry.register(
+        ToolSpec(
+            "get_event_timeline",
+            "Retrieve a chronological timeline of related historical events over the past days.",
+            EventTimelineArgs,
+            get_event_timeline,
+        )
     )
     registry.register(
         ToolSpec("get_daily_digest", "Get a generated daily news digest.", DailyDigestArgs, get_daily_digest)
@@ -250,11 +302,13 @@ __all__ = [
     "AnalyzeNewsArgs",
     "CategoryNewsArgs",
     "DailyDigestArgs",
+    "EventTimelineArgs",
     "LatestNewsArgs",
     "NewsDetailArgs",
     "NewsToolService",
     "SearchEventsArgs",
     "SearchNewsArgs",
+    "SemanticSearchNewsArgs",
     "SummarizeNewsArgs",
     "ToolExecutionError",
     "ToolRegistry",

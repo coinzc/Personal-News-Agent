@@ -11,7 +11,15 @@ from app.llm.client import (
     LLMTimeoutError,
 )
 from app.llm.deepseek import DeepSeekClient
+from app.llm.embedding import (
+    EmbeddingClient,
+    OpenAIEmbeddingClient,
+    build_article_embedding_text,
+    embed_missing_news_items,
+)
 from app.llm.schemas import (
+    DigestTrendSummary,
+    EventBriefing,
     LLMResponse,
     LLMToolCall,
     NewsClassification,
@@ -24,6 +32,9 @@ from app.llm.schemas import (
 
 __all__ = [
     "DeepSeekClient",
+    "DigestTrendSummary",
+    "EmbeddingClient",
+    "EventBriefing",
     "LLMClient",
     "LLMConfigurationError",
     "LLMError",
@@ -39,5 +50,8 @@ __all__ = [
     "NewsRankingFactors",
     "NewsSummary",
     "NewsTranslation",
+    "OpenAIEmbeddingClient",
     "TokenUsage",
+    "build_article_embedding_text",
+    "embed_missing_news_items",
 ]

@@ -45,17 +45,24 @@ class DeepSeekClient(LLMClient):
         settings: Settings | None = None,
         client: AsyncOpenAI | Any | None = None,
         model: str | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
         timeout: float | None = None,
         max_retries: int | None = None,
         backoff_factor: float | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         if client is None:
-            if self.settings.deepseek_api_key is None:
+            resolved_key = api_key or (
+                self.settings.deepseek_api_key.get_secret_value()
+                if self.settings.deepseek_api_key is not None
+                else None
+            )
+            if not resolved_key:
                 raise LLMConfigurationError("DEEPSEEK_API_KEY is not configured")
             client = AsyncOpenAI(
-                api_key=self.settings.deepseek_api_key.get_secret_value(),
-                base_url=self.settings.deepseek_base_url,
+                api_key=resolved_key,
+                base_url=base_url or self.settings.deepseek_base_url,
                 timeout=timeout or self.settings.llm_timeout,
                 max_retries=0,
             )
@@ -66,6 +73,11 @@ class DeepSeekClient(LLMClient):
         self.backoff_factor = backoff_factor if backoff_factor is not None else self.settings.llm_backoff_factor
         if self.max_retries < 0 or self.backoff_factor < 0 or self.timeout <= 0:
             raise ValueError("invalid DeepSeek retry/timeout configuration")
+
+    @staticmethod
+    def _is_reasoning_model(model_name: str) -> bool:
+        lowered = model_name.lower()
+        return "reasoner" in lowered or lowered.startswith(("o1", "o3", "o4")) or "-r1" in lowered
 
     async def complete(
         self,
@@ -82,8 +94,9 @@ class DeepSeekClient(LLMClient):
                 kwargs: dict[str, Any] = {
                     "model": self.model,
                     "messages": messages,
-                    "temperature": 0.2,
                 }
+                if not self._is_reasoning_model(self.model):
+                    kwargs["temperature"] = 0.2
                 if json_mode:
                     kwargs["response_format"] = {"type": "json_object"}
                 if tools:

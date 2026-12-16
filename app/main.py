@@ -11,7 +11,9 @@ from app.api.routes_digest import router as digest_router
 from app.api.routes_events import router as events_router
 from app.api.routes_health import router as health_router
 from app.api.routes_news import router as news_router
+from app.api.routes_preferences import router as preferences_router
 from app.api.routes_sources import router as sources_router
+from app.api.routes_system import router as system_router
 from app.api.routes_wechat import router as wechat_router
 from app.config import Settings, get_settings
 from app.db.session import dispose_engine
@@ -39,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 container.generate_and_send_daily_digest,
                 run_collect=container.collect_news,
                 collection_interval_minutes=app_settings.news_collection_interval_minutes,
+                digest_schedule_time=app_settings.digest_schedule_time,
                 timezone=app_settings.timezone,
             )
             scheduler.start()
@@ -69,6 +72,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(news_router)
     app.include_router(events_router)
     app.include_router(sources_router)
+    app.include_router(preferences_router)
+    app.include_router(system_router)
     app.include_router(wechat_router)
     return app
 

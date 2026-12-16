@@ -10,6 +10,7 @@ from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text, UniqueCo
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.types import DEFAULT_EMBEDDING_DIM, EmbeddingVector
 
 if TYPE_CHECKING:
     from app.models.event import EventNews, NewsEvent
@@ -36,11 +37,17 @@ class NewsItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     content: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
+    full_text: Mapped[str | None] = mapped_column(Text)
+    full_text_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default="pending"
+    )
+    full_text_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     tags: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
     image_url: Mapped[str | None] = mapped_column(Text)
     content_hash: Mapped[str | None] = mapped_column("hash", String(64))
+    embedding: Mapped[list[float] | None] = mapped_column(EmbeddingVector(DEFAULT_EMBEDDING_DIM), nullable=True)
 
     source: Mapped[NewsSource] = relationship(back_populates="news_items")
     event_links: Mapped[list[EventNews]] = relationship(

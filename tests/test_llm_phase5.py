@@ -21,7 +21,8 @@ from app.llm.client import (
 from app.llm.deepseek import DeepSeekClient
 from app.llm.schemas import NewsClassification, TokenUsage
 from app.models.news import NewsItem
-from app.services.news_llm_service import NewsClassifier, NewsRanker, NewsSummarizer
+from app.runtime import ApplicationContainer
+from app.services.news_llm_service import DigestTrendAnalyzer, NewsClassifier, NewsRanker, NewsSummarizer
 from openai import APITimeoutError, InternalServerError, RateLimitError
 
 
@@ -265,3 +266,32 @@ async def test_news_summarizer_accepts_chinese_fields_without_english_summary() 
     summary = await NewsSummarizer(client).summarize(item)
     assert summary.title_zh == "OpenAI 发布新模型"
     assert summary.summary_zh == "OpenAI 发布了一款新模型。"
+
+
+@pytest.mark.asyncio
+async def test_reasoning_model_omits_temperature_and_parses_fenced_json() -> None:
+    fake = FakeSDK([_response('```json\n{"trend_summary":"AI 与能源跨界合作提速。","key_themes":["AI","能源"]}\n```')])
+    client = DeepSeekClient(settings=_settings(), client=fake, model="deepseek-reasoner")
+
+    trend = await DigestTrendAnalyzer(client).analyze(
+        {"AI": [{"title": "新模型发布", "summary": "算力需求上升。", "importance_score": 88}]}
+    )
+    assert trend == "AI 与能源跨界合作提速。"
+    assert "temperature" not in fake.completions.calls[0]
+
+
+def test_runtime_container_builds_separate_synthesis_llm_when_configured() -> None:
+    settings = Settings(
+        app_env="testing",
+        deepseek_api_key="fast-key",
+        deepseek_model="deepseek-chat",
+        deepseek_synthesis_model="deepseek-reasoner",
+        synthesis_llm_timeout=150.0,
+    )
+    container = ApplicationContainer.from_settings(settings)
+    assert isinstance(container.llm, DeepSeekClient)
+    assert isinstance(container.synthesis_llm, DeepSeekClient)
+    assert container.synthesis_llm is not container.llm
+    assert container.llm.model == "deepseek-chat"
+    assert container.synthesis_llm.model == "deepseek-reasoner"
+    assert container.synthesis_llm.timeout == 150.0

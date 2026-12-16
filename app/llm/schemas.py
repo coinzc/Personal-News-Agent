@@ -87,3 +87,31 @@ class NewsRankingFactors(StrictLLMSchema):
     novelty: float = Field(ge=0.0, le=100.0)
     credibility: float = Field(ge=0.0, le=100.0)
     relevance: float = Field(ge=0.0, le=100.0)
+
+
+class DigestTrendSummary(StrictLLMSchema):
+    """Cross-category macro trend synthesis for the daily briefing."""
+
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+    trend_summary: str = Field(min_length=1, max_length=1_500)
+    key_themes: list[str] = Field(default_factory=list, max_length=6)
+
+
+class EventMergeDecision(StrictLLMSchema):
+    """Binary LLM verification for gray-zone event clustering candidates."""
+
+    model_config = ConfigDict(extra="ignore")
+    same_event: bool
+
+
+class EventBriefing(StrictLLMSchema):
+    """Structured event-level deep briefing combining multiple sources and history."""
+
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+    title_zh: str = Field(min_length=1, max_length=500)
+    core_facts: str = Field(min_length=1, max_length=2_000)
+    why_it_matters: str = Field(min_length=1, max_length=1_000)
+    source_perspectives: str | None = Field(default=None, max_length=1_000)
+    historical_context: str | None = Field(default=None, max_length=800)
+    corrected_category: str | None = Field(default=None, max_length=64)
+    tags: list[str] = Field(default_factory=list, max_length=8)

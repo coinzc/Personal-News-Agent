@@ -137,7 +137,47 @@ async def test_agent_persists_turn_and_tool_calls_in_memory() -> None:
     assert result.conversation_id is not None
     assert memory.turns[0].user_message == "给我今天的日报"
     assert memory.turns[0].tool_calls[0]["function"]["name"] == "get_daily_digest"
-    assert len(await memory.load_messages("wechat:open-id")) == 2
+    history = await memory.load_messages("wechat:open-id")
+    assert [msg["role"] for msg in history] == ["user", "assistant", "tool", "assistant"]
+    assert history[1]["tool_calls"][0]["function"]["name"] == "get_daily_digest"
+    assert isinstance(history[1]["tool_calls"][0]["function"]["arguments"], str)
+    assert history[2]["tool_call_id"] == "call-5"
+
+
+@pytest.mark.asyncio
+async def test_agent_second_turn_receives_valid_tool_history_and_trims_window(tmp_path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'agent-multiturn.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        user = User(display_name="Multi-turn user")
+        session.add(user)
+        await session.commit()
+        memory = SQLAlchemyConversationMemory(session, user.id, channel="api", max_history_messages=4)
+        service = FakeNewsService()
+        llm = MockAgentLLM(
+            [
+                response(calls=[LLMToolCall(id="call-1", name="get_latest_news", arguments={"limit": 3})]),
+                response("第一轮回答"),
+                response("第二轮追问回答"),
+            ]
+        )
+        agent = NewsAgent(llm, build_news_tool_registry(service), memory)
+        await agent.handle("今天有什么新闻？", session_key="multi-1")
+        await agent.handle("展开讲讲第一条", session_key="multi-1")
+
+        # Second turn prompt must contain valid user -> assistant(tool_calls) -> tool -> assistant -> user sequence.
+        second_prompt = llm.calls[-1]["messages"]
+        assert [m["role"] for m in second_prompt] == ["system", "user", "assistant", "tool", "assistant", "user"]
+        assert isinstance(second_prompt[2]["tool_calls"][0]["function"]["arguments"], str)
+        assert second_prompt[3]["tool_call_id"] == "call-1"
+
+        # After 2 turns (6 messages > max 4), window trim must start on a user boundary.
+        trimmed = await memory.load_messages("multi-1")
+        assert len(trimmed) <= 4
+        assert trimmed[0]["role"] == "user"
+        assert trimmed[0]["content"] == "展开讲讲第一条"
+    await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -152,7 +192,7 @@ async def test_tool_registry_rejects_unknown_and_invalid_calls() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sqlalchemy_memory_persists_and_loads_agent_messages(tmp_path) -> None:
+async def test_sqlalchemy_memory_strips_orphaned_legacy_tool_calls(tmp_path) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'agent-memory.db'}")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -171,7 +211,7 @@ async def test_sqlalchemy_memory_persists_and_loads_agent_messages(tmp_path) -> 
 
         assert turn.conversation_id is not None
         assert [message["role"] for message in messages] == ["user", "assistant"]
-        assert messages[1]["tool_calls"][0]["function"]["name"] == "get_latest_news"
+        assert "tool_calls" not in messages[1]
         assert await session.scalar(select(func.count()).select_from(AgentConversation)) == 1
         assert await session.scalar(select(func.count()).select_from(AgentMessage)) == 2
     await engine.dispose()

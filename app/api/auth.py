@@ -23,6 +23,15 @@ def require_admin_api_key(request: Request, x_api_key: str | None = Header(defau
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
 
 
+def require_read_api_key(request: Request, x_api_key: str | None = Header(default=None)) -> None:
+    """Protect read endpoints when REQUIRE_AUTH_FOR_READ is enabled."""
+
+    settings = request.app.state.settings
+    if not getattr(settings, "require_auth_for_read", True):
+        return
+    require_admin_api_key(request, x_api_key)
+
+
 def require_wechat_webhook_token(
     request: Request,
     x_wechat_webhook_token: str | None = Header(default=None),
@@ -42,4 +51,4 @@ def require_wechat_webhook_token(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook token")
 
 
-__all__ = ["require_admin_api_key", "require_wechat_webhook_token"]
+__all__ = ["require_admin_api_key", "require_read_api_key", "require_wechat_webhook_token"]

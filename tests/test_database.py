@@ -21,6 +21,7 @@ def test_all_phase_two_models_are_registered() -> None:
 
     assert set(Base.metadata.tables) == {
         "users",
+        "user_preferences",
         "news_sources",
         "news_categories",
         "news_items",

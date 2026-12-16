@@ -59,12 +59,21 @@ class LLMClient(ABC):
         """Generate JSON then validate it through the supplied Pydantic schema."""
 
         import json
+        import re
 
         response = await self.complete(messages, json_mode=True)
+        raw = response.content.strip() if isinstance(response.content, str) else ""
         try:
-            payload = json.loads(response.content)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise LLMInvalidResponseError("LLM response is not valid JSON") from exc
+            payload = json.loads(raw)
+        except (json.JSONDecodeError, TypeError) as first_exc:
+            # Reasoning models occasionally wrap JSON in a fenced markdown block.
+            fenced = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, flags=re.IGNORECASE)
+            if fenced is None:
+                raise LLMInvalidResponseError("LLM response is not valid JSON") from first_exc
+            try:
+                payload = json.loads(fenced.group(1))
+            except (json.JSONDecodeError, TypeError) as exc:
+                raise LLMInvalidResponseError("LLM response is not valid JSON") from exc
         try:
             return schema.model_validate(payload)
         except ValidationError as exc:

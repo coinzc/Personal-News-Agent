@@ -18,7 +18,13 @@ from app.services.news_dedup_service import (
     TitleMatch,
 )
 from app.services.news_event_ranking_service import NewsEventRankingService
-from app.services.news_llm_service import NewsClassifier, NewsRanker, NewsSummarizer
+from app.services.news_llm_service import (
+    DigestTrendAnalyzer,
+    EventSynthesizer,
+    NewsClassifier,
+    NewsRanker,
+    NewsSummarizer,
+)
 from app.services.news_query_service import SQLAlchemyNewsToolService
 
 __all__ = [
@@ -26,6 +32,8 @@ __all__ = [
     "DailyDigestService",
     "DigestAlreadyRunning",
     "DigestGenerationError",
+    "DigestTrendAnalyzer",
+    "EventSynthesizer",
     "DeduplicationConfig",
     "DeduplicationMatch",
     "EmbeddingSimilarityProvider",

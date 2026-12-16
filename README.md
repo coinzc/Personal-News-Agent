@@ -1,231 +1,218 @@
+<div align="center">
+
 # Personal News Agent
 
-一个基于 FastAPI、PostgreSQL、Redis 和 DeepSeek 的个人新闻 Agent。
+**面向个人的自托管深度情报早报 Agent**
 
-系统定时抓取 RSS 新闻，完成清洗、URL 去重、标题相似度去重、事件聚类、排序和中文摘要，并在每天 `09:00`（`Asia/Shanghai`）生成日报，通过企业微信群机器人发送。用户也可以通过 Agent API 或配置好的微信网关查询新闻、分析事件和查看历史内容。
+把过去 24 小时的全球信息噪音，整理成一份有正文深度、多源视角对比与历史脉络的每日中文早报。
 
-## 功能
+`Python 3.12+` · `FastAPI` · `PostgreSQL (pgvector)` · `Redis` · `DeepSeek` · `OpenAI Embeddings` · `React + Vite` · `MIT`
 
-- 异步 RSS/Atom 采集：超时、重试、指数退避、HTML 清洗和 URL 标准化。
-- 多级去重：URL、标题规范化、标题相似度，并预留 Embedding 接口。
-- 事件聚类：相同事件保留多个报道和来源，不删除原始新闻。
-- DeepSeek：结构化分类、中文翻译、摘要、排序和 Tool Calling。
-- News Agent：搜索新闻、按领域查询、查看详情、搜索事件、分析和总结。
-- 每日日报：AI、科技、编程、财经、商业、国际、科学七个展示领域，每个领域最多 3 条。
-- 企业微信推送：空领域隐藏、领域表情、北京时间、原文链接集中展示、按 UTF-8 字节安全分片。
-- React 管理面板：同域 `/admin/` 访问总览、新闻、事件、日报和新闻源管理，管理密钥只保存在当前浏览器会话。
-- 运行保障：PostgreSQL 持久化、Redis 日报锁、任务状态、失败重试、Docker Compose 部署。
+[核心特性](#-核心特性) · [技术栈](#-技术栈) · [快速开始](#-快速开始) · [配置说明](#-配置说明) · [API 概览](#-api-概览) · [开发与测试](#-开发与测试)
 
-## 系统架构
+</div>
 
-```text
-RSS sources
-    │
-    ▼
-Collectors ──> Ingestion ──> Deduplication ──> Event clustering
-                                                │
-                                                ▼
-                                          PostgreSQL
-                                                │
-                  ┌─────────────────────────────┴──────────────────────────┐
-                  ▼                                                        ▼
-          DailyDigestService                                      News Agent + Tools
-                  │                                                        │
-                  └───────────────> DeepSeek / Redis / WeCom <────────────┘
+---
 
-FastAPI <── Nginx <── HTTP clients
-APScheduler ──> RSS collection and 09:00 digest jobs
-```
+## ✨ 核心特性
 
-管理面板通过独立的 React + Vite 前端构建，生产环境由 Nginx 提供静态文件并代理 `/api/`。启动 Compose 后访问 `http://SERVER_IP/admin/`；首次进入时输入 `ADMIN_API_KEY`，密钥只保存在当前标签页的 `sessionStorage`。
+- **24 小时滚动窗口早报**：按配置时间（默认 `09:00 Asia/Shanghai`）覆盖完整 `[昨日 09:00, 今日 09:00)` 滚动窗口，零漏报、幂等防重，支持手动强制重生成与历史归档查阅。
+- **跨语言混合事件聚类**：基于 `pgvector` HNSW 索引与 OpenAI Embeddings（`text-embedding-3-small`），在 72 小时活跃窗口内融合词法去重、向量近邻召回与灰区 LLM 二元确认，自动聚合中英文与跨领域同事件并增量更新事件质心。
+- **两阶段按需正文深读**：采集期仅入库 RSS 摘要以保持轻量；进入早报候选后，通过 `trafilatura`（含 BeautifulSoup 降级与单域名限流）按需抓取正文全文，既控成本又抗反爬。
+- **双模型分流与多源视角合成**：
+  - 快速模型（如 `deepseek-chat`）负责初筛打分、翻译、灰区聚类确认与日常 Agent 对话；
+  - 深度模型（可选 `deepseek-reasoner` 等）专用于事件多源全文合成与每日宏观趋势洞察，输出**核心事实 / 💡 影响研判 / 🔍 多源视角 / 🕰️ 脉络延续**（自动关联近 30 天历史事件）。
+- **透明个人偏好引擎**：支持自定义关注关键词加权、屏蔽词过滤以及各领域早报条数配额，可直接在管理台实时调整。
+- **RAG 历史记忆 Agent**：内置工具调用与完整多轮工具消息记忆，支持语义搜索（`semantic_search_news`）与 30 天事件演进时间线（`get_event_timeline`）。
+- **企业微信深度早报推送**：自动隐藏空领域、清理互动噪音、按 UTF-8 字节安全分片，集中分组展示多源原文链接。
+- **轻量新闻编辑台（`/admin/`）**：React + Vite 同域管理面板，覆盖系统真实状态与任务日志、一键采集、新闻流、可展开多源报道与深度卡片的事件聚合、历史早报、信源增删改测试及偏好设置。
+- **生产级安全与韧性**：全接口可配置 `X-API-Key` 鉴权、采集与正文抓取内置 SSRF 内网/重定向逐跳拦截、PostgreSQL + Redis 分布式锁、`/health` 与 `/ready` 探针。
 
-`app/runtime.py` 是运行时组合入口，负责创建数据库会话、Redis、DeepSeek 客户端和消息渠道。Agent 只调用工具，不直接操作 ORM；日报服务和采集服务分别负责业务编排与数据写入。
+---
 
-## 技术栈
+## 🧭 技术栈
 
-| 层 | 技术 |
+处理流水线：`RSS 异步采集` → `URL/Hash 去重入库` → `OpenAI Embedding 批处理` → `72h 混合聚类` → `快速模型初筛 + 个人偏好加权` → `按需正文提取 + 30 天历史脉络召回` → `深度模型事件合成与趋势洞察` → `企业微信分片推送`。
+
+| 层 | 核心组件 |
 | --- | --- |
-| API | Python 3.12、FastAPI、Pydantic |
-| 数据 | PostgreSQL、SQLAlchemy 2.x、Alembic |
-| 缓存与锁 | Redis |
-| AI | DeepSeek OpenAI-compatible API |
-| 采集 | httpx、asyncio、feedparser、BeautifulSoup |
-| 调度 | APScheduler |
-| 部署 | Docker Compose、Nginx |
-| 测试与质量 | Pytest、Ruff、MyPy |
+| **Backend & API** | Python 3.12 · FastAPI · Pydantic v2 · APScheduler |
+| **Database & Vector** | PostgreSQL 16 (`pgvector`) · SQLAlchemy 2.x (Async) · Alembic · Redis 7 |
+| **AI & Retrieval** | DeepSeek（Fast + Synthesis 双模型） · OpenAI Embeddings · Tool-Calling RAG |
+| **Ingestion & Parsing** | `httpx` · `feedparser` · `trafilatura` · `BeautifulSoup4` |
+| **Frontend & Deploy** | React 18 · Vite · Nginx · Docker Compose |
+| **Quality** | Pytest（100+ 零外部依赖异步单测，SQLite 自动降级） · Ruff · MyPy (strict) |
 
-## 快速开始
+---
 
-### Docker Compose
+## 🚀 快速开始
 
-需要 Docker Engine 和 Docker Compose v2。
+### 前置条件
+
+- Docker Engine 与 Docker Compose v2
+- DeepSeek API Key（必填）
+- OpenAI Embedding API Key（可选，不配置时自动优雅降级为词法模式）
+- 企业微信群机器人 Webhook（用于接收每日早报）
+
+### 1. 克隆并配置环境变量
 
 ```bash
-git clone git@github.com:coinzc/Personal-News-Agent.git
+git clone https://github.com/coinzc/Personal-News-Agent.git
 cd Personal-News-Agent
 cp .env.example .env
 ```
 
-编辑 `.env`，至少配置：
+编辑 `.env`，至少填写以下关键项：
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-a-strong-password
-DEEPSEEK_API_KEY=your-deepseek-api-key
+ADMIN_API_KEY=replace-with-a-long-random-secret
+
+# LLM（支持双模型分流，DEEPSEEK_SYNTHESIS_MODEL 留空则复用 DEEPSEEK_MODEL）
+DEEPSEEK_API_KEY=sk-...
+DEEPSEEK_MODEL=deepseek-chat
+DEEPSEEK_SYNTHESIS_MODEL=deepseek-reasoner
+
+# OpenAI Embedding（可选，用于跨语言聚类、语义搜索与历史脉络召回）
+EMBEDDING_API_KEY=sk-...
+EMBEDDING_MODEL=text-embedding-3-small
+
+# 定时调度与企业微信推送
+ENABLE_SCHEDULER=true
 MESSAGE_CHANNEL=wecom_group_bot
 WECOM_GROUP_BOT_WEBHOOK=https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...
 ```
 
-启动服务：
+### 2. 启动服务并初始化数据库
 
 ```bash
 docker compose up -d --build
-docker compose ps
-```
-
-初始化数据库和默认 RSS 源：
-
-```bash
-docker compose exec backend python -m app.db.init_db
+docker compose exec backend alembic upgrade head
 docker compose exec backend python -m app.db.seed_sources
 ```
 
-默认目录使用可从常见云服务器出口访问的公开 RSS：CNBC Business、CNBC Finance、Al Jazeera World 和 Science News，分别覆盖商业、财经、国际和科学领域。旧版本中的 BBC Business、BBC World、The Guardian Business 和 ScienceDaily 记录会在重新执行该命令时迁移到这些替代源；已有新闻不会被删除。
+### 3. 访问入口
 
-访问：
+- **新闻编辑台**：`http://<SERVER_IP>/admin/`（首次进入输入 `ADMIN_API_KEY`，仅保存在当前标签页 `sessionStorage`）
+- **OpenAPI 文档**：`http://<SERVER_IP>/docs`
+- **健康 / 就绪检查**：`http://<SERVER_IP>/health` · `http://<SERVER_IP>/ready`
 
-- API 文档：`http://SERVER_IP/docs`
-- 健康检查：`http://SERVER_IP/health`
-- 管理面板：`http://SERVER_IP/admin/`
+> [!TIP]
+> Ubuntu 22.04/24.04 服务器可使用内置一键脚本 `sudo bash scripts/deploy.sh` 完成环境安装、部署与健康校验；HTTPS、防火墙与备份见 [UBUNTU_DEPLOYMENT.md](./UBUNTU_DEPLOYMENT.md)。
 
-### Ubuntu 一键部署
-
-`scripts/deploy.sh` 支持 Ubuntu 22.04/24.04，会安装 Docker（如果缺少）、创建 `.env`、生成数据库密码、执行迁移、初始化 RSS 源并检查健康状态。
-
-```bash
-sudo bash scripts/deploy.sh
-```
-
-没有外部密钥时可以先启动基础服务：
+### 从旧版本升级
 
 ```bash
-sudo bash scripts/deploy.sh --allow-incomplete
+git pull
+docker compose up -d --build
+docker compose exec backend alembic upgrade head
 ```
 
-脚本会保留已有 `.env` 和 Docker 数据卷。查看日志：
+---
 
-```bash
-docker compose logs -f --tail=200 backend
-```
+## ⚙️ 配置说明
 
-生产环境建议只开放 `80/443` 和 SSH，不直接暴露 PostgreSQL `5432`、Redis `6379`。HTTPS、UFW、备份和升级见 [UBUNTU_DEPLOYMENT.md](UBUNTU_DEPLOYMENT.md)。
+所有配置通过 `.env` 注入，完整模板见 [.env.example](./.env.example)。
 
-## 配置
+<details>
+<summary><strong>展开查看完整环境变量清单</strong></summary>
 
-所有配置来自 `.env`，模板见 [.env.example](.env.example)。
+| 分组 | 变量 | 说明 | 默认值 |
+| --- | --- | --- | --- |
+| **基础** | `APP_ENV` / `TIMEZONE` | 运行环境 / 本地时区 | `development` / `Asia/Shanghai` |
+| **鉴权** | `ADMIN_API_KEY` | 管理与 API 密钥（生产环境强制校验） | 空 |
+| **鉴权** | `REQUIRE_AUTH_FOR_READ` | 是否对所有 `/api/*` 读接口启用密钥鉴权 | `true` |
+| **数据** | `DATABASE_URL` / `REDIS_URL` | PostgreSQL (`pgvector`) 与 Redis 连接串 | Compose 内网地址 |
+| **双模型 LLM** | `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | 快速模型密钥与名称 | `deepseek-chat` |
+| **双模型 LLM** | `DEEPSEEK_SYNTHESIS_MODEL` | 深度合成/趋势模型（可选，如 `deepseek-reasoner`） | 空（回退主模型） |
+| **双模型 LLM** | `SYNTHESIS_LLM_TIMEOUT` | 深度模型请求超时（秒） | `120` |
+| **向量** | `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` | OpenAI Embedding 密钥与端点（支持兼容中转） | `https://api.openai.com/v1` |
+| **向量** | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | 向量模型与维度 | `text-embedding-3-small` / `1536` |
+| **聚类** | `CLUSTERING_WINDOW_HOURS` | 活跃事件聚类时间窗（小时） | `72` |
+| **聚类** | `CLUSTERING_VECTOR_THRESHOLD` / `CLUSTERING_GRAY_ZONE_LOW` | 向量直接合并阈值 / 灰区 LLM 确认下界 | `0.84` / `0.76` |
+| **正文** | `FULL_TEXT_ENABLED` / `FULL_TEXT_TIMEOUT` | 按需正文抓取开关与单篇超时（秒） | `true` / `10` |
+| **正文** | `FULL_TEXT_MAX_SOURCES_PER_EVENT` | 单事件深度合成最多选取的不同来源数 | `4` |
+| **调度** | `ENABLE_SCHEDULER` / `NEWS_COLLECTION_INTERVAL_MINUTES` | 定时调度开关 / RSS 采集间隔（分钟） | `false` / `30` |
+| **早报** | `DIGEST_SCHEDULE_TIME` / `DIGEST_WINDOW_HOURS` | 早报发送时间 / 滚动覆盖窗口（小时） | `09:00` / `24` |
+| **推送** | `MESSAGE_CHANNEL` / `WECOM_GROUP_BOT_WEBHOOK` | 推送渠道与企业微信群机器人 Webhook | `wechat` / 空 |
+| **推送** | `WECOM_MESSAGE_MAX_CHARS` | 单条企业微信推送最大 UTF-8 字节数 | `3000` |
 
-| 变量 | 作用 | 默认值 |
+</details>
+
+---
+
+## 🔌 API 概览
+
+所有 `/api/*` 路由默认通过 `X-API-Key` 鉴权（可在 `/docs` 查看完整 Schema）：
+
+| 模块 | 方法与路径 | 说明 |
 | --- | --- | --- |
-| `DATABASE_URL` | PostgreSQL 连接串 | Compose 中为 `postgres` 服务 |
-| `REDIS_URL` | Redis 连接串 | Compose 中为 `redis` 服务 |
-| `DEEPSEEK_API_KEY` | DeepSeek 密钥 | 空 |
-| `DEEPSEEK_MODEL` | 使用的模型 | `deepseek-chat` |
-| `TIMEZONE` | 采集和日报时区 | `Asia/Shanghai` |
-| `ENABLE_SCHEDULER` | 是否启用定时任务 | `false` |
-| `NEWS_COLLECTION_INTERVAL_MINUTES` | RSS 采集间隔 | `30` |
-| `MESSAGE_CHANNEL` | 消息渠道 | `wechat` |
-| `WECOM_GROUP_BOT_WEBHOOK` | 企业微信群机器人 Webhook | 空 |
-| `WECOM_MESSAGE_MAX_CHARS` | 单条推送最大 UTF-8 字节数 | `3000` |
-| `DEDUP_SIMILARITY_THRESHOLD` | 标题相似度阈值 | `0.78` |
+| **健康与运维** | `GET /health` · `GET /ready` | 存活检查与 PostgreSQL/Redis 就绪检查 |
+| | `GET /api/system/status` · `POST /api/collect/run` | 聚合基础设施/双模型/向量状态与任务日志 · 手动触发采集 |
+| **新闻与事件** | `GET /api/news` · `GET /api/news/{id}` | 关键词或语义检索（`?q=...&semantic=true&days=30`）与详情 |
+| | `GET /api/events` · `GET /api/events/{id}/timeline` | 聚合事件列表（含深度简报）与近 30 天关联历史时间线 |
+| **每日早报** | `GET /api/digest/today` · `GET /api/digest/history` · `GET /api/digest/{date}` | 查看今日或历史早报 |
+| | `POST /api/digest/generate` · `POST /api/digest/send` | 生成（支持 `?force=true` 强制重生成）与推送早报 |
+| **信源与偏好** | `GET/POST/PUT/DELETE /api/sources` · `POST /api/sources/{id}/test` | 新闻源 CRUD 与单源实时测试抓取 |
+| | `GET/PUT /api/preferences` | 读取或更新关注关键词、屏蔽词与各领域配额 |
+| **对话 Agent** | `POST /api/agent/chat` · `POST /api/wechat/webhook` | Tool-Calling 多轮新闻问答与微信网关回调 |
 
-服务器部署时，脚本会将 `MESSAGE_CHANNEL` 设为 `wecom_group_bot` 并启用调度器。个人微信接收日报的方式是加入配置了机器人的企业微信群；个人微信网关适配器保留在 `app/channels/wechat.py`，用于需要网关的部署。
+---
 
-## 定时任务
-
-启用 `ENABLE_SCHEDULER=true` 后：
-
-- RSS 新闻按 `NEWS_COLLECTION_INTERVAL_MINUTES` 周期采集，服务启动时执行一次。
-- 每天 `09:00`（`Asia/Shanghai`）生成并发送日报。
-- Redis 锁和 `daily_digests(user_id, digest_date)` 唯一约束防止重复生成。
-- 单个 RSS 源失败不会阻断其他源；失败状态写入 `tasks`。
-
-日报推送只展示有新闻的领域，不再输出“今日头条”或游戏栏目。标题、摘要和趋势文本会清理点赞/评论指标；DeepSeek 返回缺少中文字段时，会追加中文翻译请求。DeepSeek 不可用时，系统会回退到 RSS 原文。
-
-## API
-
-启动后可通过 `/docs` 查看 OpenAPI 文档。
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| `GET` | `/health` | 服务存活检查 |
-| `POST` | `/api/agent/chat` | 使用 Tool Calling 查询新闻 |
-| `POST` | `/api/digest/generate` | 手动生成日报，可传 `digest_date` |
-| `POST` | `/api/wechat/webhook` | 接收微信网关转发的消息 |
-
-`/api/wechat/webhook` 可通过 `WECHAT_WEBHOOK_TOKEN` 校验请求。企业微信群机器人是出站推送渠道，不需要接收回调。
-
-## 项目结构
+## 📂 项目结构
 
 ```text
 app/
-├── agent/       # Agent、Tool Registry、Planner、Memory
-├── api/         # FastAPI 路由
-├── channels/    # 微信和企业微信消息适配器、日报发送
-├── collectors/  # BaseCollector、RSSCollector
-├── db/          # 数据库会话、迁移入口、RSS seed
-├── llm/         # LLMClient、DeepSeek、Pydantic 输出模型
-├── models/      # SQLAlchemy ORM 模型
-├── scheduler/   # APScheduler 任务
-├── services/    # 采集、入库、去重、聚类、查询、日报
-frontend/        # React + Vite 管理面板
-├── runtime.py   # 运行时依赖组合
-└── main.py      # FastAPI 应用入口
-db/migrations/   # Alembic migration
-docker/          # Nginx 配置
-prompts/         # Agent prompt 模板
-tests/           # 单元测试和 API 测试
+├── agent/        # NewsAgent、Tool Registry（含 RAG 工具）、多轮协议安全 Memory
+├── api/          # FastAPI 路由与统一鉴权（news / events / digest / sources / preferences / system）
+├── channels/     # 企业微信/微信消息适配器、早报深度排版与幂等投递
+├── collectors/   # RSSCollector 与 SSRF 安全按需正文提取器（FullTextExtractor）
+├── db/           # Async SQLAlchemy 会话、跨方言 pgvector/JSON 类型、默认信源种子
+├── llm/          # DeepSeek 双模型客户端、OpenAIEmbeddingClient、严格 Pydantic 输出契约
+├── models/       # ORM 模型（news / event / source / digest / preference / conversation / task）
+├── scheduler/    # APScheduler 定时采集与早报调度
+├── services/     # 采集、入库、去重、72h 混合聚类、排序、多源事件合成、偏好引擎、早报编排
+└── utils/        # SSRF URL / IP / DNS 安全校验
+db/migrations/    # Alembic 增量迁移（含 pgvector HNSW 索引）
+frontend/         # React + Vite 新闻编辑台（/admin/）
+docker/           # Nginx 反向代理与前端构建配置
+tests/            # 全异步单元测试与 API 集成测试
 ```
 
-## 本地开发
+---
+
+## 🧪 开发与测试
+
+所有测试均使用 SQLite 内存/临时文件与 Mock 客户端，**无需真实外部数据库、Redis 或 API Key**：
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate       # Windows: .venv\\Scripts\\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-cp .env.example .env            # Windows: Copy-Item .env.example .env
-pytest
-uvicorn app.main:app --reload
+source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+
+pytest                           # 运行全量单测（100+ cases，含 Alembic 升级/回滚）
+ruff check app tests             # 代码风格与静态检查
+mypy app                         # 严格类型检查
 ```
 
-本地运行需要可访问的 PostgreSQL 和 Redis；只运行测试不需要真实 DeepSeek、新闻网站或微信凭据，测试使用 Mock 客户端。
-
-数据库命令：
+本地构建管理面板：
 
 ```bash
-alembic upgrade head
-python -m app.db.init_db
-alembic downgrade base
+cd frontend
+npm install
+npm run build
 ```
 
-## 测试与代码质量
+---
 
-```bash
-pytest
-ruff check app tests
-mypy app
-```
+## 🔒 安全特性
 
-测试覆盖采集器、URL 入库去重、新闻去重、事件聚类、DeepSeek 错误处理、Agent 工具、日报幂等、微信推送和 API 接线。测试不会调用真实外部服务。
+- **密钥隔离**：`.env`、API Key、Webhook 与数据库密码不进入 Git 与日志；管理密钥仅存于前端 `sessionStorage`。
+- **SSRF 防护**：新建/编辑新闻源与抓取 RSS/正文时，校验协议与主机名、拒绝内网/环回/云元数据 IP，并在 HTTP 重定向每一跳复检。
+- **Prompt Injection 缓解**：所有抓取的新闻标题与正文均作为不可信数据隔离传入，结构化输出强制 Pydantic 校验且来源 URL 取自数据库可信记录。
 
-## 安全与已知限制
+---
 
-- `.env`、API Key、数据库密码和微信 Webhook 不得提交到 Git。
-- DeepSeek 摘要严格要求基于新闻内容；模型失败时使用 RSS 原文回退。
-- RSS 源质量和网络可达性会影响新闻数量；源失败会被隔离并记录日志。
-- `/health` 是存活检查，不等同于 PostgreSQL、Redis 和 DeepSeek 的完整 readiness 检查。
-- 管理接口鉴权、URL 白名单和更细粒度限流仍属于后续增强项。
+## 📄 License
 
-## License
-
-[MIT](LICENSE)
-
+本项目基于 [MIT License](./LICENSE) 开源。

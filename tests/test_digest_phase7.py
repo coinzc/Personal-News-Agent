@@ -4,7 +4,7 @@ import pytest
 from app.channels.digest_delivery import DigestDeliveryService
 from app.db.base import Base
 from app.llm.client import LLMInvalidResponseError
-from app.models import DailyDigest, NewsItem, NewsSource, User
+from app.models import DailyDigest, EventNews, NewsEvent, NewsItem, NewsSource, User
 from app.services.digest_service import DailyDigestService, DigestGenerationError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -31,7 +31,7 @@ async def test_daily_digest_generates_all_sections_and_is_idempotent(tmp_path):
             category="AI",
             language="en",
             summary="A new model was released.",
-            published_at=datetime(2026, 9, 10, 2, 0, tzinfo=UTC),
+            published_at=datetime(2026, 9, 10, 0, 30, tzinfo=UTC),
         )
         session.add(item)
         await session.commit()
@@ -42,7 +42,7 @@ async def test_daily_digest_generates_all_sections_and_is_idempotent(tmp_path):
         assert digest.id == same.id
         assert "## AI" in digest.content
         assert "https://example.test/a" in digest.content
-        assert "时间：2026-09-10 10:00" in digest.content
+        assert "时间：2026-09-10 08:30" in digest.content
         assert "为什么重要" not in digest.content
         assert set(digest.sections["categories"]) == {"AI", "科技", "编程", "财经", "商业", "国际", "科学"}
     await engine.dispose()
@@ -64,7 +64,7 @@ async def test_daily_digest_uses_chinese_llm_title_and_summary(tmp_path):
                 category="AI",
                 language="en",
                 summary="OpenAI announced a new model.",
-                published_at=datetime(2026, 9, 10, 2, 0, tzinfo=UTC),
+                published_at=datetime(2026, 9, 10, 0, 30, tzinfo=UTC),
             )
         )
         await session.commit()
@@ -81,6 +81,8 @@ async def test_daily_digest_uses_chinese_llm_title_and_summary(tmp_path):
         digest = await service.generate_daily_digest(date(2026, 9, 10))
         assert "### OpenAI 发布新模型" in digest.content
         assert "摘要：OpenAI 发布了一款新模型。" in digest.content
+        stored = (await session.execute(__import__("sqlalchemy").select(NewsItem))).scalars().one()
+        assert stored.summary == "OpenAI 发布了一款新模型。"
     await engine.dispose()
 
 
@@ -259,3 +261,82 @@ def test_compact_delivery_uses_category_emojis_and_omits_headline_and_game() -> 
     assert "游戏新闻" not in content
     assert "点赞数" not in content
     assert "评论数" not in content
+
+
+@pytest.mark.asyncio
+async def test_daily_digest_uses_24h_rolling_window_and_global_top_highlights(tmp_path):
+    engine = await make_session(tmp_path)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        user = User(display_name="Rolling window")
+        ai_source = NewsSource(name="AI Src", url="https://example.test/ai-rss", source_type="rss", category="AI")
+        sci_source = NewsSource(name="Sci Src", url="https://example.test/sci-rss", source_type="rss", category="科学")
+        session.add_all([user, ai_source, sci_source])
+        await session.flush()
+
+        # Included: yesterday 15:00 CST (07:00 UTC) and today 08:00 CST (00:00 UTC)
+        ai_item = NewsItem(
+            source_id=ai_source.id,
+            title="Minor AI update",
+            url="https://example.test/ai-minor",
+            category="AI",
+            language="en",
+            published_at=datetime(2026, 9, 10, 0, 0, tzinfo=UTC),
+        )
+        sci_item = NewsItem(
+            source_id=sci_source.id,
+            title="Major fusion breakthrough",
+            url="https://example.test/sci-major",
+            category="科学",
+            language="en",
+            published_at=datetime(2026, 9, 9, 7, 0, tzinfo=UTC),
+        )
+        # Excluded: before window (yesterday 08:00 CST) and after window (today 09:30 CST)
+        too_old = NewsItem(
+            source_id=ai_source.id,
+            title="Yesterday morning item",
+            url="https://example.test/too-old",
+            category="AI",
+            language="en",
+            published_at=datetime(2026, 9, 9, 0, 0, tzinfo=UTC),
+        )
+        too_new = NewsItem(
+            source_id=ai_source.id,
+            title="After 9am item",
+            url="https://example.test/too-new",
+            category="AI",
+            language="en",
+            published_at=datetime(2026, 9, 10, 1, 30, tzinfo=UTC),
+        )
+        ai_event = NewsEvent(canonical_title="Minor AI update", category="AI", importance_score=40.0)
+        sci_event = NewsEvent(canonical_title="Major fusion breakthrough", category="科学", importance_score=95.0)
+        session.add_all([ai_item, sci_item, too_old, too_new, ai_event, sci_event])
+        await session.flush()
+        session.add_all(
+            [
+                EventNews(event=ai_event, news_item=ai_item, is_primary=True),
+                EventNews(event=sci_event, news_item=sci_item, is_primary=True),
+            ]
+        )
+        await session.commit()
+
+        service = DailyDigestService(session, user_id=user.id, timezone="Asia/Shanghai")
+        digest = await service.generate_daily_digest(date(2026, 9, 10))
+        assert digest.window_start == datetime(2026, 9, 9, 1, 0, tzinfo=UTC)
+        assert digest.window_end == datetime(2026, 9, 10, 1, 0, tzinfo=UTC)
+        assert "Major fusion breakthrough" in digest.content
+        assert "Minor AI update" in digest.content
+        assert "Yesterday morning item" not in digest.content
+        assert "After 9am item" not in digest.content
+        assert digest.sections["top_highlights"][0]["title"] == "Major fusion breakthrough"
+
+        compact = DigestDeliveryService.compact_content(digest)
+        assert "1. Major fusion breakthrough" in compact
+
+        # Sent digest is protected unless force=True.
+        digest.status = "sent"
+        await session.commit()
+        protected = await service.generate_daily_digest(date(2026, 9, 10))
+        assert protected.status == "sent"
+        regenerated = await service.generate_daily_digest(date(2026, 9, 10), force=True)
+        assert regenerated.status == "completed"
+    await engine.dispose()

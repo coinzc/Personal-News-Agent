@@ -47,6 +47,7 @@ class NewsAgent:
         if len(normalized) > 4_000:
             raise ValueError("user_message is too long")
         messages = self.planner.initial_messages(await self.memory.load_messages(session_key), normalized)
+        turn_messages: list[dict[str, Any]] = [{"role": "user", "content": normalized}]
         recorded: list[dict[str, Any]] = []
         total = TokenUsage()
         final = ""
@@ -60,7 +61,9 @@ class NewsAgent:
             if not response.tool_calls:
                 final = response.content.strip()
                 break
-            messages.append(self.planner.assistant_tool_message(response.content, response.tool_calls))
+            assistant_msg = self.planner.assistant_tool_message(response.content, response.tool_calls)
+            messages.append(assistant_msg)
+            turn_messages.append(assistant_msg)
             for call in response.tool_calls:
                 recorded.append(
                     {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
@@ -69,11 +72,14 @@ class NewsAgent:
                     result = await self.tool_registry.execute(call.name, call.arguments)
                 except ToolExecutionError as exc:
                     result = {"error": str(exc)}
-                messages.append(self.planner.tool_result_message(call, result))
+                tool_msg = self.planner.tool_result_message(call, result)
+                messages.append(tool_msg)
+                turn_messages.append({**tool_msg, "name": call.name})
         else:
             final = "I could not complete the requested news lookup within the tool-call limit."
         final = final or "I could not produce a response from the available news data."
-        turn = await self.memory.save_turn(session_key, normalized, final, recorded)
+        turn_messages.append({"role": "assistant", "content": final})
+        turn = await self.memory.save_turn(session_key, normalized, final, recorded, turn_messages=turn_messages)
         logger.info("Agent turn completed conversation_id=%s tool_calls=%d", turn.conversation_id, len(recorded))
         return AgentResult(content=final, conversation_id=turn.conversation_id, tool_calls=recorded, usage=total)
 

@@ -10,6 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.collectors.rss import RSSCollector
+from app.llm.client import LLMClient
+from app.llm.embedding import EmbeddingClient
 from app.models.event import EventNews
 from app.models.news import NewsItem
 from app.models.source import NewsSource
@@ -26,6 +28,8 @@ class NewsCollectionService:
         session: AsyncSession,
         *,
         collector: RSSCollector | None = None,
+        embedding_client: EmbeddingClient | None = None,
+        llm_client: LLMClient | None = None,
         max_concurrency: int = 5,
         clustering_batch_size: int = 500,
     ) -> None:
@@ -33,6 +37,8 @@ class NewsCollectionService:
             raise ValueError("clustering_batch_size must be greater than zero")
         self.session = session
         self.collector = collector or RSSCollector(max_concurrency=max_concurrency)
+        self.embedding_client = embedding_client
+        self.llm_client = llm_client
         self.clustering_batch_size = clustering_batch_size
 
     async def collect_enabled_sources(self) -> dict[str, Any]:
@@ -92,7 +98,11 @@ class NewsCollectionService:
             inserted += added
             skipped += ignored
             source.last_collected_at = datetime.now(UTC)
-        clustered = await NewsClusteringService(self.session).cluster_pending(
+        clustered = await NewsClusteringService(
+            self.session,
+            embedding_client=self.embedding_client,
+            llm_client=self.llm_client,
+        ).cluster_pending(
             limit=self.clustering_batch_size,
             commit=False,
         )

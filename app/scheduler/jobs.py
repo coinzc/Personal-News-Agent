@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+from app.services.digest_service import parse_schedule_time
+
 logger = logging.getLogger(__name__)
 
 
@@ -35,12 +37,14 @@ def build_scheduler(
     *,
     run_collect: Callable[[], Awaitable[Any]] | None = None,
     collection_interval_minutes: int = 30,
+    digest_schedule_time: str = "09:00",
     timezone: str = "Asia/Shanghai",
 ) -> AsyncIOScheduler:
+    hour, minute = parse_schedule_time(digest_schedule_time)
     scheduler = AsyncIOScheduler(timezone=ZoneInfo(timezone))
     scheduler.add_job(
         generate_daily_digest_job,
-        trigger=CronTrigger(hour=9, minute=0, timezone=ZoneInfo(timezone)),
+        trigger=CronTrigger(hour=hour, minute=minute, timezone=ZoneInfo(timezone)),
         args=[run_digest],
         id="generate_daily_digest",
         replace_existing=True,
