@@ -1,6 +1,7 @@
 FROM python:3.12-slim
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIP_TRUSTED_HOST=
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -10,7 +11,7 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 RUN mkdir -p app && printf '__version__ = "0.1.0"\n' > app/__init__.py && \
-    PIP_INDEX_URL="${PIP_INDEX_URL}" pip install --no-cache-dir . && \
+    PIP_INDEX_URL="${PIP_INDEX_URL}" PIP_TRUSTED_HOST="${PIP_TRUSTED_HOST}" pip install --no-cache-dir . && \
     rm -rf app
 
 COPY app ./app
