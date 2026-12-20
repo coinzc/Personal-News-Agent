@@ -107,6 +107,35 @@ def test_openai_embedding_client_requires_api_key_and_container_wires_it() -> No
 
 
 @pytest.mark.asyncio
+async def test_dashscope_text_embedding_v4_passes_dimensions_and_caps_batch_size() -> None:
+    calls: list[dict[str, object]] = []
+
+    class FakeEmbeddingsAPI:
+        async def create(self, **kwargs: object) -> object:
+            calls.append(kwargs)
+            batch = kwargs["input"]
+            assert isinstance(batch, list)
+            return SimpleNamespace(
+                data=[SimpleNamespace(index=idx, embedding=[1.0, 0.0, 0.0]) for idx in range(len(batch))]
+            )
+
+    client = OpenAIEmbeddingClient(
+        settings=Settings(app_env="testing", embedding_batch_size=64, embedding_dim=1536),
+        client=SimpleNamespace(embeddings=FakeEmbeddingsAPI()),
+        model="text-embedding-v4",
+    )
+    assert client.batch_size == 10
+
+    vectors = await client.embed_texts([f"news {i}" for i in range(12)])
+    assert len(vectors) == 12
+    assert len(calls) == 2
+    assert len(calls[0]["input"]) == 10  # type: ignore[arg-type]
+    assert len(calls[1]["input"]) == 2  # type: ignore[arg-type]
+    assert calls[0]["dimensions"] == 1536
+    assert calls[0]["model"] == "text-embedding-v4"
+
+
+@pytest.mark.asyncio
 async def test_hybrid_clustering_merges_cross_lingual_cross_category_and_respects_72h_window(tmp_path) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'hybrid-cluster.db'}")
     async with engine.begin() as conn:

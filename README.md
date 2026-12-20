@@ -126,8 +126,8 @@ docker compose exec backend alembic upgrade head
 | **双模型 LLM** | `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | 快速模型密钥与名称 | `deepseek-chat` |
 | **双模型 LLM** | `DEEPSEEK_SYNTHESIS_MODEL` | 深度合成/趋势模型（可选，如 `deepseek-reasoner`） | 空（回退主模型） |
 | **双模型 LLM** | `SYNTHESIS_LLM_TIMEOUT` | 深度模型请求超时（秒） | `120` |
-| **向量** | `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` | OpenAI Embedding 密钥与端点（支持兼容中转） | `https://api.openai.com/v1` |
-| **向量** | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | 向量模型与维度 | `text-embedding-3-small` / `1536` |
+| **向量** | `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` | Embedding 密钥与端点（支持 OpenAI、阿里云百炼及兼容中转） | `https://api.openai.com/v1` |
+| **向量** | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | 向量模型与维度（百炼推荐 `text-embedding-v4` / `1536`） | `text-embedding-3-small` / `1536` |
 | **聚类** | `CLUSTERING_WINDOW_HOURS` | 活跃事件聚类时间窗（小时） | `72` |
 | **聚类** | `CLUSTERING_VECTOR_THRESHOLD` / `CLUSTERING_GRAY_ZONE_LOW` | 向量直接合并阈值 / 灰区 LLM 确认下界 | `0.84` / `0.76` |
 | **正文** | `FULL_TEXT_ENABLED` / `FULL_TEXT_TIMEOUT` | 按需正文抓取开关与单篇超时（秒） | `true` / `10` |

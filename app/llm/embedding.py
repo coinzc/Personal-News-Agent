@@ -97,16 +97,31 @@ class OpenAIEmbeddingClient(EmbeddingClient):
         self.client = client
         self.model = model or self.settings.embedding_model
         self.dimensions = dimensions if dimensions is not None else self.settings.embedding_dim
-        self.batch_size = batch_size if batch_size is not None else self.settings.embedding_batch_size
+        requested_batch_size = batch_size if batch_size is not None else self.settings.embedding_batch_size
         self.timeout = timeout or self.settings.embedding_timeout
         self.max_retries = max_retries if max_retries is not None else self.settings.llm_max_retries
         self.backoff_factor = backoff_factor if backoff_factor is not None else self.settings.llm_backoff_factor
-        if self.batch_size <= 0 or self.max_retries < 0 or self.backoff_factor < 0 or self.timeout <= 0:
+        if requested_batch_size <= 0 or self.max_retries < 0 or self.backoff_factor < 0 or self.timeout <= 0:
             raise ValueError("invalid embedding client configuration")
+        self.batch_size = min(requested_batch_size, self._provider_max_batch_size(self.model))
 
     @staticmethod
-    def _supports_dimensions_param(model_name: str) -> bool:
-        return model_name.lower().startswith("text-embedding-3")
+    def _normalized_model_name(model_name: str) -> str:
+        return model_name.strip().rsplit("/", 1)[-1].lower()
+
+    @classmethod
+    def _supports_dimensions_param(cls, model_name: str) -> bool:
+        normalized = cls._normalized_model_name(model_name)
+        return normalized.startswith(("text-embedding-3", "text-embedding-v3", "text-embedding-v4")) or (
+            "qwen" in normalized and "embedding" in normalized
+        )
+
+    @classmethod
+    def _provider_max_batch_size(cls, model_name: str) -> int:
+        normalized = cls._normalized_model_name(model_name)
+        if normalized.startswith(("text-embedding-v3", "text-embedding-v4")):
+            return 10
+        return 512
 
     async def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         cleaned = [text.strip() or " " for text in texts]
