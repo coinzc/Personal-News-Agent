@@ -119,6 +119,14 @@ def test_openai_embedding_client_requires_api_key_and_container_wires_it() -> No
     assert blank_container.embedding_available is False
     assert blank_container.synthesis_llm is not None
 
+    # EmbeddingVector exposes pgvector cosine_distance comparator (<=>) on PostgreSQL dialect.
+    from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
+
+    stmt = select(NewsEvent.id).order_by(NewsEvent.embedding.cosine_distance([1.0] * 1536))
+    compiled_sql = str(stmt.compile(dialect=postgresql.dialect()))
+    assert "<=>" in compiled_sql
+
 
 @pytest.mark.asyncio
 async def test_dashscope_text_embedding_v4_passes_dimensions_and_caps_batch_size() -> None:

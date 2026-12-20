@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import JSON, Dialect
+from sqlalchemy import JSON, Dialect, Float
 from sqlalchemy.types import TypeDecorator
 
 DEFAULT_EMBEDDING_DIM = 1536
@@ -25,6 +25,18 @@ class EmbeddingVector(TypeDecorator[list[float] | None]):
 
     impl = JSON
     cache_ok = True
+
+    class Comparator(TypeDecorator.Comparator[list[float] | None]):
+        def cosine_distance(self, other: object) -> Any:
+            return self.op("<=>", return_type=Float())(other)
+
+        def l2_distance(self, other: object) -> Any:
+            return self.op("<->", return_type=Float())(other)
+
+        def max_inner_product(self, other: object) -> Any:
+            return self.op("<#>", return_type=Float())(other)
+
+    comparator_factory = Comparator
 
     def __init__(self, dim: int = DEFAULT_EMBEDDING_DIM) -> None:
         super().__init__()

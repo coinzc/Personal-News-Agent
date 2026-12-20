@@ -45,9 +45,10 @@ class NewsCollectionService:
         task_record = Task(task_type="collect_news", status="running", attempts=1, payload={})
         self.session.add(task_record)
         await self.session.commit()
+        task_id = task_record.id
         try:
             result = await self._collect_enabled_sources()
-            saved_task = await self.session.get(Task, task_record.id)
+            saved_task = await self.session.get(Task, task_id)
             if saved_task is not None:
                 failed_sources = int(result.get("failed_sources", 0))
                 total_sources = int(result.get("sources", 0))
@@ -65,7 +66,7 @@ class NewsCollectionService:
             return result
         except Exception as exc:
             await self.session.rollback()
-            saved_task = await self.session.get(Task, task_record.id)
+            saved_task = await self.session.get(Task, task_id)
             if saved_task is not None:
                 saved_task.status = "failed"
                 saved_task.finished_at = datetime.now(UTC)
