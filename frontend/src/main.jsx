@@ -9,14 +9,35 @@ import {
 import './styles.css'
 
 const API_KEY_STORAGE = 'personal-news-agent.admin-api-key'
+const UNAUTHORIZED_EVENT = 'pna:unauthorized'
 const CATEGORIES = ['AI', '科技', '编程', '财经', '商业', '国际', '科学']
+
+function readStoredApiKey() {
+  return localStorage.getItem(API_KEY_STORAGE) || sessionStorage.getItem(API_KEY_STORAGE) || ''
+}
+
+function writeStoredApiKey(value) {
+  const next = value.trim()
+  if (next) {
+    localStorage.setItem(API_KEY_STORAGE, next)
+    sessionStorage.setItem(API_KEY_STORAGE, next)
+  } else {
+    localStorage.removeItem(API_KEY_STORAGE)
+    sessionStorage.removeItem(API_KEY_STORAGE)
+  }
+  return next
+}
 
 async function api(path, options = {}) {
   const headers = { Accept: 'application/json', ...(options.headers || {}) }
-  const key = sessionStorage.getItem(API_KEY_STORAGE)
+  const key = readStoredApiKey()
   if (key) headers['X-API-Key'] = key
   const response = await fetch(path, { ...options, headers })
   if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
+      throw new Error('管理密钥未填写或无效，请输入 ADMIN_API_KEY')
+    }
     const body = await response.json().catch(() => ({}))
     throw new Error(body.detail || `请求失败（${response.status}）`)
   }
@@ -25,8 +46,9 @@ async function api(path, options = {}) {
 
 function App() {
   const [view, setView] = useState('overview')
-  const [apiKey, setApiKey] = useState(() => sessionStorage.getItem(API_KEY_STORAGE) || '')
-  const [showKey, setShowKey] = useState(!sessionStorage.getItem(API_KEY_STORAGE))
+  const [apiKey, setApiKey] = useState(() => readStoredApiKey())
+  const [showKey, setShowKey] = useState(() => !readStoredApiKey())
+  const [authError, setAuthError] = useState(false)
   const [authVersion, setAuthVersion] = useState(0)
   const [toast, setToast] = useState(null)
 
@@ -35,11 +57,19 @@ function App() {
     window.setTimeout(() => setToast(null), 4000)
   }, [])
 
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setAuthError(true)
+      setShowKey(true)
+    }
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+  }, [])
+
   const saveKey = (value) => {
-    const next = value.trim()
-    if (next) sessionStorage.setItem(API_KEY_STORAGE, next)
-    else sessionStorage.removeItem(API_KEY_STORAGE)
+    const next = writeStoredApiKey(value)
     setApiKey(next)
+    setAuthError(false)
     setShowKey(false)
     setAuthVersion((v) => v + 1)
   }
@@ -91,7 +121,14 @@ function App() {
         {view === 'sources' && <SourcesView key={`sr-${authVersion}`} notify={notify} />}
         {view === 'preferences' && <PreferencesView key={`pf-${authVersion}`} notify={notify} />}
       </main>
-      {showKey && <KeyModal value={apiKey} onSave={saveKey} onClose={() => setShowKey(false)} />}
+      {showKey && (
+        <KeyModal
+          value={apiKey}
+          authError={authError}
+          onSave={saveKey}
+          onClose={() => setShowKey(false)}
+        />
+      )}
       {toast && (
         <div className={`toast ${toast.tone}`}>
           <span>{toast.tone === 'success' ? <Check size={15} /> : <CircleAlert size={15} />}</span>
@@ -920,7 +957,7 @@ function PreferencesView({ notify }) {
   )
 }
 
-function KeyModal({ value, onSave, onClose }) {
+function KeyModal({ value, authError, onSave, onClose }) {
   const [draft, setDraft] = useState(value)
   return (
     <div className="modal-backdrop">
@@ -929,18 +966,29 @@ function KeyModal({ value, onSave, onClose }) {
         <div className="modal-icon"><ShieldCheck size={20} /></div>
         <p className="eyebrow">ADMIN ACCESS</p>
         <h2>输入管理密钥</h2>
-        <p>密钥只保存在当前浏览器标签页，关闭标签页后会自动清除。</p>
+        <p>
+          {authError
+            ? '当前密钥未填写或校验失败（401），请粘贴正确的 ADMIN_API_KEY。'
+            : '密钥将保存在当前浏览器本地存储中，下次打开自动登录（清空保存即可退出）。'}
+        </p>
         <input
           autoFocus
           type="password"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => event.key === 'Enter' && onSave(draft)}
-          placeholder="X-API-Key"
+          placeholder="请输入 ADMIN_API_KEY"
         />
-        <button className="primary-button full" onClick={() => onSave(draft)}>
-          <LogIn size={15} />进入编辑台
-        </button>
+        <div className="form-buttons">
+          <button className="primary-button full" onClick={() => onSave(draft)}>
+            <LogIn size={15} />保存并进入编辑台
+          </button>
+          {value && (
+            <button className="secondary-button" type="button" onClick={() => onSave('')}>
+              清除密钥
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )
