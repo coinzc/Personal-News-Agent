@@ -1,8 +1,10 @@
 FROM node:22-alpine AS frontend-build
 
+ARG NPM_REGISTRY=https://registry.npmjs.org
+
 WORKDIR /build
 COPY frontend/package*.json ./frontend/
-RUN cd frontend && npm ci
+RUN cd frontend && npm ci --registry="${NPM_REGISTRY}"
 COPY frontend ./frontend
 RUN cd frontend && npm run build
 
