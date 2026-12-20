@@ -83,17 +83,23 @@ class ApplicationContainer:
         llm: LLMClient | None = None
         synthesis_llm: LLMClient | None = None
         embedding: EmbeddingClient | None = None
-        if settings.deepseek_api_key is not None:
+        if settings.deepseek_api_key is not None and settings.deepseek_api_key.get_secret_value().strip():
             llm = DeepSeekClient(settings=settings)
-        synthesis_key = (
-            settings.deepseek_synthesis_api_key.get_secret_value()
+        explicit_synth_key = (
+            settings.deepseek_synthesis_api_key.get_secret_value().strip()
             if settings.deepseek_synthesis_api_key is not None
-            else (settings.deepseek_api_key.get_secret_value() if settings.deepseek_api_key is not None else None)
+            else ""
         )
+        fallback_main_key = (
+            settings.deepseek_api_key.get_secret_value().strip()
+            if settings.deepseek_api_key is not None
+            else ""
+        )
+        synthesis_key = explicit_synth_key or fallback_main_key or None
         if synthesis_key and (
             settings.deepseek_synthesis_model
             or settings.deepseek_synthesis_base_url
-            or settings.deepseek_synthesis_api_key is not None
+            or bool(explicit_synth_key)
         ):
             synthesis_llm = DeepSeekClient(
                 settings=settings,
@@ -102,7 +108,7 @@ class ApplicationContainer:
                 api_key=synthesis_key,
                 timeout=settings.synthesis_llm_timeout,
             )
-        if settings.embedding_api_key is not None:
+        if settings.embedding_api_key is not None and settings.embedding_api_key.get_secret_value().strip():
             embedding = OpenAIEmbeddingClient(settings=settings)
         return cls(settings, llm_client=llm, synthesis_llm_client=synthesis_llm, embedding_client=embedding)
 

@@ -1,9 +1,9 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -72,6 +72,30 @@ class Settings(BaseSettings):
     wecom_backoff_factor: float = Field(default=0.5, ge=0.0)
     admin_api_key: SecretStr | None = None
     require_auth_for_read: bool = True
+
+    @field_validator(
+        "embedding_api_key",
+        "deepseek_api_key",
+        "deepseek_synthesis_model",
+        "deepseek_synthesis_base_url",
+        "deepseek_synthesis_api_key",
+        "wechat_gateway_endpoint",
+        "wechat_gateway_token",
+        "wechat_recipient",
+        "wechat_webhook_token",
+        "wechat_app_id",
+        "wechat_app_secret",
+        "wecom_group_bot_webhook",
+        "admin_api_key",
+        mode="before",
+    )
+    @classmethod
+    def _empty_string_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        if isinstance(value, SecretStr) and not value.get_secret_value().strip():
+            return None
+        return value
 
 
 @lru_cache(maxsize=1)

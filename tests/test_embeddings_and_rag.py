@@ -105,6 +105,20 @@ def test_openai_embedding_client_requires_api_key_and_container_wires_it() -> No
     assert container.embedding_available is True
     assert isinstance(container.embedding, OpenAIEmbeddingClient)
 
+    # Blank .env strings (e.g. EMBEDDING_API_KEY=) must degrade cleanly instead of crashing startup.
+    blank_settings = Settings(
+        app_env="testing",
+        embedding_api_key="",
+        deepseek_api_key="sk-main",
+        deepseek_synthesis_api_key="",
+        deepseek_synthesis_model="deepseek-reasoner",
+    )
+    assert blank_settings.embedding_api_key is None
+    assert blank_settings.deepseek_synthesis_api_key is None
+    blank_container = ApplicationContainer.from_settings(blank_settings)
+    assert blank_container.embedding_available is False
+    assert blank_container.synthesis_llm is not None
+
 
 @pytest.mark.asyncio
 async def test_dashscope_text_embedding_v4_passes_dimensions_and_caps_batch_size() -> None:
