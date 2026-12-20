@@ -173,19 +173,21 @@ class NewsClusteringService:
         return touched
 
     async def cluster_pending(self, *, limit: int | None = None, commit: bool = True) -> list[NewsEvent]:
-        """Cluster every article that has no ``event_news`` association yet."""
+        """Cluster every article that has no ``event_news`` association yet, prioritizing newest items."""
 
+        effective_ts = func.coalesce(NewsItem.published_at, NewsItem.created_at)
         stmt = (
             select(NewsItem)
             .outerjoin(EventNews, EventNews.news_item_id == NewsItem.id)
             .where(EventNews.news_item_id.is_(None))
-            .order_by(NewsItem.published_at.asc(), NewsItem.created_at.asc())
+            .order_by(effective_ts.desc(), NewsItem.created_at.desc())
         )
         if limit is not None:
             if limit <= 0:
                 raise ValueError("limit must be greater than zero")
             stmt = stmt.limit(limit)
         pending = list((await self.session.scalars(stmt)).all())
+        pending.reverse()
         return await self.cluster_items(pending, commit=commit)
 
     async def cluster(self, items: Sequence[NewsItem], *, commit: bool = True) -> list[NewsEvent]:

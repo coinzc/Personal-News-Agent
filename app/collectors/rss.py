@@ -32,10 +32,12 @@ class RSSCollector(BaseCollector):
         max_retries: int = 3,
         backoff_factor: float = 0.5,
         max_concurrency: int = 5,
+        max_entries: int = 50,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         super().__init__(max_concurrency=max_concurrency)
         self.timeout, self.max_retries, self.backoff_factor, self._client = timeout, max_retries, backoff_factor, client
+        self.max_entries = max_entries
 
     async def collect(self, source: Any) -> list[CollectedNews]:
         if not getattr(source, "enabled", True):
@@ -45,8 +47,9 @@ class RSSCollector(BaseCollector):
         feed = feedparser.parse(payload)
         if not feed.entries:
             raise InvalidFeedError(f"invalid or empty RSS feed: {source_url}")
+        entries = feed.entries[: self.max_entries] if self.max_entries > 0 else feed.entries
         items: list[CollectedNews] = []
-        for entry in feed.entries:
+        for entry in entries:
             title = html.unescape(str(entry.get("title", "")).strip())
             url = self.normalize_url(str(entry.get("link", "")))
             if not title or not url:
