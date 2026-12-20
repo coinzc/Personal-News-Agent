@@ -324,6 +324,7 @@ class DailyDigestService:
 
         selected_by_category: dict[str, list[tuple[NewsItem, NewsEvent | None, list[NewsItem], float]]] = {}
         articles_to_fetch: dict[UUID, NewsItem] = {}
+        global_seen_events: set[UUID] = set()
 
         for category in self.categories:
             quota = active_prefs.quota_for(category, default=3)
@@ -337,14 +338,13 @@ class DailyDigestService:
             ]
             candidates.sort(key=effective_score, reverse=True)
             chosen: list[tuple[NewsItem, NewsEvent | None, list[NewsItem], float]] = []
-            seen_events: set[UUID] = set()
             for item in candidates:
                 event = self._primary_event(item)
                 event_id = event.id if event is not None else None
-                if event_id is not None and event_id in seen_events:
+                if event_id is not None and event_id in global_seen_events:
                     continue
                 if event_id is not None:
-                    seen_events.add(event_id)
+                    global_seen_events.add(event_id)
                 related = list(event.news_items) if event is not None and event.news_items else [item]
                 if item not in related:
                     related.append(item)

@@ -135,7 +135,7 @@ docker compose exec backend alembic upgrade head
 | **调度** | `ENABLE_SCHEDULER` / `NEWS_COLLECTION_INTERVAL_MINUTES` | 定时调度开关 / RSS 采集间隔（分钟） | `false` / `30` |
 | **早报** | `DIGEST_SCHEDULE_TIME` / `DIGEST_WINDOW_HOURS` | 早报发送时间 / 滚动覆盖窗口（小时） | `09:00` / `24` |
 | **推送** | `MESSAGE_CHANNEL` / `WECOM_GROUP_BOT_WEBHOOK` | 推送渠道与企业微信群机器人 Webhook | `wechat` / 空 |
-| **推送** | `WECOM_MESSAGE_MAX_CHARS` | 单条企业微信推送最大 UTF-8 字节数 | `3000` |
+| **推送** | `WECOM_MESSAGE_MAX_CHARS` | 单条企业微信推送最大 UTF-8 字节数 | `3800` |
 
 </details>
 

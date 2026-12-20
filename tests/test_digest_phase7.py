@@ -340,3 +340,110 @@ async def test_daily_digest_uses_24h_rolling_window_and_global_top_highlights(tm
         regenerated = await service.generate_daily_digest(date(2026, 9, 10), force=True)
         assert regenerated.status == "completed"
     await engine.dispose()
+
+
+def test_compact_delivery_tiered_layout_cleans_rss_tails_parroted_summaries_and_dedups_events() -> None:
+    digest = DailyDigest(
+        digest_date=date(2026, 12, 15),
+        timezone="Asia/Shanghai",
+        status="completed",
+        sections={
+            "window": {"label": "12-14 09:00 至 12-15 09:00"},
+            "trend_analysis": "AI 桌面操控进入提速阶段，美监管博弈升温。",
+            "categories": {
+                "AI": [
+                    {
+                        "event_id": "ev-skydive",
+                        "title": "OpenAI 发布桌面操控界面 Skydive",
+                        "summary": "GPT-6 家族帮助 Skydive 提速，超越了此前可能达到的水平……在 The Verge 阅读完整报道。",
+                        "why_it_matters": "桌面级 Computer Use 迈入日常高频可用阶段。",
+                        "published_at": "2026-12-15 02:00",
+                        "importance_score": 95.0,
+                        "sources": [
+                            {"name": "OpenAI Blog", "url": "https://openai.com/index/meet-skydive"},
+                            {"name": "The Verge", "url": "https://www.theverge.com/skydive"},
+                        ],
+                        "url": "https://openai.com/index/meet-skydive",
+                    },
+                    {
+                        "event_id": "ev-insure",
+                        "title": "保险公司如何为前沿 AI 失控风险定价",
+                        "summary": "探讨利用独立评估为实验室前沿 AI 智能体失控风险定价。",
+                        "published_at": "2026-12-15 02:00",
+                        "importance_score": 60.0,
+                        "source_name": "OpenAI Blog",
+                        "url": "https://openai.com/index/is-insurance-the-answer",
+                    },
+                ],
+                "科技": [
+                    {
+                        # Duplicate event across category should be suppressed.
+                        "event_id": "ev-skydive",
+                        "title": "OpenAI 声称 ChatGPT 借助 Skydive 操作电脑速度将超过你",
+                        "summary": "重复事件不应再次出现。",
+                        "published_at": "2026-12-15 03:00",
+                        "importance_score": 92.0,
+                        "source_name": "The Verge",
+                        "url": "https://www.theverge.com/skydive",
+                    },
+                    {
+                        "event_id": "ev-fcc",
+                        "title": "FCC 要求电商强制展示无线设备 FCC ID",
+                        "summary": (
+                            "每款无线设备必须展示有效 FCC ID，让消费者了解它是否获得合法销售授权。"
+                            "如果你住在……请在The Verge阅读完整报道。"
+                        ),
+                        "published_at": "2026-12-15 03:41",
+                        "importance_score": 85.0,
+                        "source_name": "The Verge",
+                        "url": "https://www.theverge.com/fcc-id",
+                    },
+                ],
+                "编程": [
+                    {
+                        "event_id": "ev-hn-fr",
+                        "title": "对法国财政部信息系统的未经授权访问",
+                        "summary": "文章标题为“对法国财政部信息系统的未经授权访问”，来源网址为 https://presse.economie.gouv.fr/1",
+                        "published_at": "2026-12-15 05:12",
+                        "importance_score": 88.0,
+                        "source_name": "Hacker News",
+                        "url": "https://presse.economie.gouv.fr/1",
+                    },
+                    {
+                        "event_id": "ev-hn-euro",
+                        "title": "未来欧元纸币的选定设计",
+                        "summary": "文章介绍了未来欧元纸币的选定设计。",
+                        "published_at": "2026-12-15 00:57",
+                        "importance_score": 45.0,
+                        "source_name": "Hacker News",
+                        "url": "https://www.ecb.europa.eu/euro",
+                    },
+                ],
+            },
+        },
+    )
+
+    md = DigestDeliveryService.compact_content(digest)
+    # Inverted pyramid order: header -> 今日脉络 -> 重磅深读 -> 各领域快讯.
+    assert md.index("📌 今日脉络") < md.index("🔥 重磅深读") < md.index("⚡ 各领域快讯")
+    # Duplicate cross-category event appeared only once (total 5 unique events, not 6).
+    assert "精选 5 条" in md
+    assert "重复事件不应再次出现" not in md
+    # Publisher read-more tails and truncated trailing clauses are stripped cleanly.
+    assert "阅读完整报道" not in md
+    assert "如果你住在" not in md
+    assert "超越了此前可能达到的水平。" in md
+    assert "是否获得合法销售授权。" in md
+    # Hacker News parroted meta-summary in Deep Reads (#2, score 88) is suppressed instead of repeating title.
+    assert "文章标题为" not in md
+    assert "来源网址为" not in md
+    # Secondary items (scores 60 and 45) render as single-line Quick Flashes without verbose summaries.
+    assert "• <font color=\"comment\">🤖 AI｜</font>[保险公司如何为前沿 AI 失控风险定价]" in md
+    assert "探讨利用独立评估为实验室前沿 AI 智能体失控风险定价" not in md
+    assert "• <font color=\"comment\">👨‍💻 编程｜</font>[未来欧元纸币的选定设计]" in md
+
+    # Plain-text fallback omits WeCom HTML/Markdown tags.
+    plain = DigestDeliveryService.compact_content(digest, markdown=False)
+    assert "<font" not in plain
+    assert "**" not in plain
+
