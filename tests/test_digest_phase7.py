@@ -31,7 +31,7 @@ async def test_daily_digest_generates_all_sections_and_is_idempotent(tmp_path):
             category="AI",
             language="en",
             summary="A new model was released.",
-            published_at=datetime(2026, 9, 10, 0, 30, tzinfo=UTC),
+            published_at=datetime(2026, 9, 9, 23, 30, tzinfo=UTC),
         )
         session.add(item)
         await session.commit()
@@ -42,7 +42,7 @@ async def test_daily_digest_generates_all_sections_and_is_idempotent(tmp_path):
         assert digest.id == same.id
         assert "## AI" in digest.content
         assert "https://example.test/a" in digest.content
-        assert "时间：2026-09-10 08:30" in digest.content
+        assert "时间：2026-09-10 07:30" in digest.content
         assert "为什么重要" not in digest.content
         assert set(digest.sections["categories"]) == {"AI", "科技", "编程", "财经", "商业", "国际", "科学"}
     await engine.dispose()
@@ -64,7 +64,7 @@ async def test_daily_digest_uses_chinese_llm_title_and_summary(tmp_path):
                 category="AI",
                 language="en",
                 summary="OpenAI announced a new model.",
-                published_at=datetime(2026, 9, 10, 0, 30, tzinfo=UTC),
+                published_at=datetime(2026, 9, 9, 23, 30, tzinfo=UTC),
             )
         )
         await session.commit()
@@ -114,7 +114,7 @@ async def test_daily_digest_summarizer_failure_records_failed_task(tmp_path):
                 url="https://example.test/f",
                 category="AI",
                 language="en",
-                published_at=datetime(2026, 9, 10, tzinfo=UTC),
+                published_at=datetime(2026, 9, 9, 23, 30, tzinfo=UTC),
             )
         )
         await session.commit()
@@ -148,7 +148,7 @@ async def test_daily_digest_falls_back_on_invalid_summary_json(tmp_path):
                 category="AI",
                 language="en",
                 summary="Grounded RSS summary.",
-                published_at=datetime(2026, 9, 10, tzinfo=UTC),
+                published_at=datetime(2026, 9, 9, 23, 30, tzinfo=UTC),
             )
         )
         await session.commit()
@@ -273,14 +273,14 @@ async def test_daily_digest_uses_24h_rolling_window_and_global_top_highlights(tm
         session.add_all([user, ai_source, sci_source])
         await session.flush()
 
-        # Included: yesterday 15:00 CST (07:00 UTC) and today 08:00 CST (00:00 UTC)
+        # Included: yesterday 15:00 CST (07:00 UTC) and today 07:00 CST (yesterday 23:00 UTC)
         ai_item = NewsItem(
             source_id=ai_source.id,
             title="Minor AI update",
             url="https://example.test/ai-minor",
             category="AI",
             language="en",
-            published_at=datetime(2026, 9, 10, 0, 0, tzinfo=UTC),
+            published_at=datetime(2026, 9, 9, 23, 0, tzinfo=UTC),
         )
         sci_item = NewsItem(
             source_id=sci_source.id,
@@ -290,22 +290,22 @@ async def test_daily_digest_uses_24h_rolling_window_and_global_top_highlights(tm
             language="en",
             published_at=datetime(2026, 9, 9, 7, 0, tzinfo=UTC),
         )
-        # Excluded: before window (yesterday 08:00 CST) and after window (today 09:30 CST)
+        # Excluded: before window (yesterday 07:00 CST) and after window (today 08:30 CST)
         too_old = NewsItem(
             source_id=ai_source.id,
             title="Yesterday morning item",
             url="https://example.test/too-old",
             category="AI",
             language="en",
-            published_at=datetime(2026, 9, 9, 0, 0, tzinfo=UTC),
+            published_at=datetime(2026, 9, 8, 23, 0, tzinfo=UTC),
         )
         too_new = NewsItem(
             source_id=ai_source.id,
-            title="After 9am item",
+            title="After 8am item",
             url="https://example.test/too-new",
             category="AI",
             language="en",
-            published_at=datetime(2026, 9, 10, 1, 30, tzinfo=UTC),
+            published_at=datetime(2026, 9, 10, 0, 30, tzinfo=UTC),
         )
         ai_event = NewsEvent(canonical_title="Minor AI update", category="AI", importance_score=40.0)
         sci_event = NewsEvent(canonical_title="Major fusion breakthrough", category="科学", importance_score=95.0)
@@ -321,12 +321,12 @@ async def test_daily_digest_uses_24h_rolling_window_and_global_top_highlights(tm
 
         service = DailyDigestService(session, user_id=user.id, timezone="Asia/Shanghai")
         digest = await service.generate_daily_digest(date(2026, 9, 10))
-        assert digest.window_start == datetime(2026, 9, 9, 1, 0, tzinfo=UTC)
-        assert digest.window_end == datetime(2026, 9, 10, 1, 0, tzinfo=UTC)
+        assert digest.window_start == datetime(2026, 9, 9, 0, 0, tzinfo=UTC)
+        assert digest.window_end == datetime(2026, 9, 10, 0, 0, tzinfo=UTC)
         assert "Major fusion breakthrough" in digest.content
         assert "Minor AI update" in digest.content
         assert "Yesterday morning item" not in digest.content
-        assert "After 9am item" not in digest.content
+        assert "After 8am item" not in digest.content
         assert digest.sections["top_highlights"][0]["title"] == "Major fusion breakthrough"
 
         compact = DigestDeliveryService.compact_content(digest)
@@ -348,7 +348,7 @@ def test_compact_delivery_tiered_layout_cleans_rss_tails_parroted_summaries_and_
         timezone="Asia/Shanghai",
         status="completed",
         sections={
-            "window": {"label": "12-14 09:00 至 12-15 09:00"},
+            "window": {"label": "12-14 08:00 至 12-15 08:00"},
             "trend_analysis": "AI 桌面操控进入提速阶段，美监管博弈升温。",
             "categories": {
                 "AI": [

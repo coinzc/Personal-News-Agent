@@ -16,7 +16,7 @@
 
 ## ✨ 核心特性
 
-- **24 小时滚动窗口早报**：按配置时间（默认 `09:00 Asia/Shanghai`）覆盖完整 `[昨日 09:00, 今日 09:00)` 滚动窗口，零漏报、幂等防重，支持手动强制重生成与历史归档查阅。
+- **24 小时滚动窗口早报**：按配置时间（默认 `08:00 Asia/Shanghai`）覆盖完整 `[昨日 08:00, 今日 08:00)` 滚动窗口，零漏报、幂等防重，支持手动强制重生成与历史归档查阅。
 - **跨语言混合事件聚类**：基于 `pgvector` HNSW 索引与 OpenAI Embeddings（`text-embedding-3-small`），在 72 小时活跃窗口内融合词法去重、向量近邻召回与灰区 LLM 二元确认，自动聚合中英文与跨领域同事件并增量更新事件质心。
 - **两阶段按需正文深读**：采集期仅入库 RSS 摘要以保持轻量；进入早报候选后，通过 `trafilatura`（含 BeautifulSoup 降级与单域名限流）按需抓取正文全文，既控成本又抗反爬。
 - **双模型分流与多源视角合成**：
@@ -133,7 +133,7 @@ docker compose exec backend alembic upgrade head
 | **正文** | `FULL_TEXT_ENABLED` / `FULL_TEXT_TIMEOUT` | 按需正文抓取开关与单篇超时（秒） | `true` / `10` |
 | **正文** | `FULL_TEXT_MAX_SOURCES_PER_EVENT` | 单事件深度合成最多选取的不同来源数 | `4` |
 | **调度** | `ENABLE_SCHEDULER` / `NEWS_COLLECTION_INTERVAL_MINUTES` | 定时调度开关 / RSS 采集间隔（分钟） | `false` / `30` |
-| **早报** | `DIGEST_SCHEDULE_TIME` / `DIGEST_WINDOW_HOURS` | 早报发送时间 / 滚动覆盖窗口（小时） | `09:00` / `24` |
+| **早报** | `DIGEST_SCHEDULE_TIME` / `DIGEST_WINDOW_HOURS` | 早报发送时间 / 滚动覆盖窗口（小时） | `08:00` / `24` |
 | **推送** | `MESSAGE_CHANNEL` / `WECOM_GROUP_BOT_WEBHOOK` | 推送渠道与企业微信群机器人 Webhook | `wechat` / 空 |
 | **推送** | `WECOM_MESSAGE_MAX_CHARS` | 单条企业微信推送最大 UTF-8 字节数 | `3800` |
 

@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(default=3, ge=0, le=10)
     llm_backoff_factor: float = Field(default=0.5, ge=0.0)
     enable_scheduler: bool = False
-    digest_schedule_time: str = Field(default="09:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    digest_schedule_time: str = Field(default="08:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     digest_window_hours: int = Field(default=24, ge=1, le=168)
     news_collection_interval_minutes: int = Field(default=30, ge=5, le=1_440)
     news_collection_max_concurrency: int = Field(default=5, ge=1, le=100)

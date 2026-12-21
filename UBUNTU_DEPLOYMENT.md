@@ -206,4 +206,4 @@ Do not run `docker compose down -v` unless you intend to delete database and Red
 
 The API exposes news search/details (`GET /api/news`, `GET /api/news/{id}`), event search (`GET /api/events`), today's digest (`GET /api/digest/today`), and news source listing (`GET /api/sources`). Source create/update/delete require `X-API-Key`; source responses omit collector configuration to avoid returning stored credentials. Agent and digest management operations also require `X-API-Key`.
 
-With `ENABLE_SCHEDULER=true`, the app runs collection jobs and daily digest generation and delivery at 09:00 Asia/Shanghai.
+With `ENABLE_SCHEDULER=true`, the app runs collection jobs and daily digest generation and delivery at 08:00 Asia/Shanghai.

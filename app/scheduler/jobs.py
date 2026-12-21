@@ -37,7 +37,7 @@ def build_scheduler(
     *,
     run_collect: Callable[[], Awaitable[Any]] | None = None,
     collection_interval_minutes: int = 30,
-    digest_schedule_time: str = "09:00",
+    digest_schedule_time: str = "08:00",
     timezone: str = "Asia/Shanghai",
 ) -> AsyncIOScheduler:
     hour, minute = parse_schedule_time(digest_schedule_time)

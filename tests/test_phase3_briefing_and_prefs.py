@@ -169,7 +169,7 @@ async def test_digest_pipeline_applies_preferences_on_demand_fulltext_synthesis_
             keyword_boost=25.0,
         )
 
-        ts = datetime(2026, 12, 16, 0, 0, tzinfo=UTC)  # 08:00 CST inside 24h window
+        ts = datetime(2026, 12, 15, 23, 0, tzinfo=UTC)  # 07:00 CST inside 24h window
         muted_item = NewsItem(
             source_id=src_1.id,
             title="Celebrity Gossip at tech gala",

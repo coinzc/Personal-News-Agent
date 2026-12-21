@@ -220,9 +220,9 @@ class DigestDeliveryService:
                 f"> 覆盖时段：{window_label}（北京时间）｜精选 {len(deduped_entries)} 条"
                 if window_label and deduped_entries
                 else (
-                    f"> {date_str} 09:00（北京时间）｜精选 {len(deduped_entries)} 条"
+                    f"> {date_str} 08:00（北京时间）｜精选 {len(deduped_entries)} 条"
                     if deduped_entries
-                    else f"> {date_str} 09:00（北京时间）"
+                    else f"> {date_str} 08:00（北京时间）"
                 )
             )
             blocks.append(f"## 📰 今日新闻早报 · {date_str}\n{subtitle}")
@@ -230,7 +230,7 @@ class DigestDeliveryService:
             subtitle = (
                 f"覆盖时段：{window_label}（北京时间）｜精选 {len(deduped_entries)} 条"
                 if window_label and deduped_entries
-                else f"{date_str} 09:00（北京时间）"
+                else f"{date_str} 08:00（北京时间）"
             )
             blocks.append(f"今日新闻早报 · {date_str}\n{subtitle}")
 

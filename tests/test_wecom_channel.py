@@ -67,7 +67,7 @@ async def test_wecom_splits_on_paragraph_blocks_and_avoids_duplicate_digest_head
         sent_chunks.append(payload["markdown"]["content"])
         return httpx.Response(200, json={"errcode": 0, "errmsg": "ok"}, request=request)
 
-    header = "## 📰 今日新闻早报 · 2026-12-15\n> 覆盖时段：12-14 09:00 至 12-15 09:00"
+    header = "## 📰 今日新闻早报 · 2026-12-15\n> 覆盖时段：12-14 08:00 至 12-15 08:00"
     item_1 = "**[1. 第一条重磅新闻](https://example.test/1)**\n第一条完整摘要不会与标题分离。"
     item_2 = "**[2. 第二条重磅新闻](https://example.test/2)**\n第二条完整摘要同样必须和标题保持在同一条消息里。"
     full_content = f"{header}\n\n{item_1}\n\n{item_2}"
