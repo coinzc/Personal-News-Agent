@@ -267,10 +267,11 @@ async def test_agent_extracts_rag_sources_and_manages_conversation_lifecycle(tmp
         llm = MockAgentLLM(
             [
                 response(
+                    content="我先为你检索近期 AI 安全与芯片出口相关报道。",
                     calls=[
                         LLMToolCall(id="call-rag-1", name="semantic_search_news", arguments={"query": "AI 安全"}),
                         LLMToolCall(id="call-rag-2", name="get_event_timeline", arguments={"query": "芯片出口"}),
-                    ]
+                    ],
                 ),
                 response("综合检索结果，近期 AI 安全与芯片出口管制同步升温。"),
             ]

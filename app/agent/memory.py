@@ -281,7 +281,8 @@ class SQLAlchemyConversationMemory(AgentMemory):
     @staticmethod
     def _visible_messages(messages: list[AgentMessage]) -> list[dict[str, Any]]:
         visible: list[dict[str, Any]] = []
-        for msg in messages:
+        total = len(messages)
+        for idx, msg in enumerate(messages):
             if msg.role == "user":
                 visible.append(
                     {
@@ -294,8 +295,10 @@ class SQLAlchemyConversationMemory(AgentMemory):
                     }
                 )
             elif msg.role == "assistant":
-                # Skip intermediate assistant messages that only requested tool calls.
-                if msg.message_metadata.get("tool_calls") and not msg.content.strip():
+                # Skip intermediate assistant turns that requested tool calls.
+                has_tool_calls = bool(msg.message_metadata.get("tool_calls"))
+                followed_by_tool = idx + 1 < total and messages[idx + 1].role == "tool"
+                if has_tool_calls and (not msg.content.strip() or followed_by_tool):
                     continue
                 if not msg.content.strip():
                     continue
