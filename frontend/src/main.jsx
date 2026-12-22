@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity, ArrowUpRight, BookOpen, Calendar, Check, ChevronDown, ChevronRight,
   CircleAlert, Clock3, Download, FileText, FlaskConical, LayoutDashboard, LogIn,
-  Newspaper, Pencil, Radio, RefreshCw, RotateCcw, Rss, Send, ShieldCheck,
-  SlidersHorizontal, Sparkles, Tag, Trash2, X,
+  MessageSquareText, Newspaper, Pencil, Plus, Radio, RefreshCw, RotateCcw, Rss,
+  Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Tag, Trash2, X,
 } from 'lucide-react'
 import './styles.css'
 
@@ -51,10 +51,18 @@ function App() {
   const [authError, setAuthError] = useState(false)
   const [authVersion, setAuthVersion] = useState(0)
   const [toast, setToast] = useState(null)
+  const [askSeed, setAskSeed] = useState(null)
 
   const notify = useCallback((message, tone = 'success') => {
     setToast({ message, tone })
     window.setTimeout(() => setToast(null), 4000)
+  }, [])
+
+  const openAskWithPrompt = useCallback((prompt = '') => {
+    if (prompt) {
+      setAskSeed({ prompt, nonce: Date.now() })
+    }
+    setView('ask')
   }, [])
 
   useEffect(() => {
@@ -86,6 +94,7 @@ function App() {
         </div>
         <nav className="main-nav" aria-label="主导航">
           <NavItem icon={<LayoutDashboard size={17} />} label="总览" active={view === 'overview'} onClick={() => setView('overview')} />
+          <NavItem icon={<MessageSquareText size={17} />} label="情报问答" active={view === 'ask'} onClick={() => setView('ask')} />
           <NavItem icon={<Newspaper size={17} />} label="新闻" active={view === 'news'} onClick={() => setView('news')} />
           <NavItem icon={<Radio size={17} />} label="事件" active={view === 'events'} onClick={() => setView('events')} />
           <NavItem icon={<FileText size={17} />} label="早报" active={view === 'digest'} onClick={() => setView('digest')} />
@@ -114,10 +123,11 @@ function App() {
             </button>
           </div>
         </header>
-        {view === 'overview' && <Overview key={`ov-${authVersion}`} notify={notify} onNavigate={setView} />}
+        {view === 'overview' && <Overview key={`ov-${authVersion}`} notify={notify} onNavigate={setView} onAsk={openAskWithPrompt} />}
+        {view === 'ask' && <AskView key={`ask-${authVersion}`} notify={notify} seed={askSeed} onConsumeSeed={() => setAskSeed(null)} />}
         {view === 'news' && <NewsView key={`nw-${authVersion}`} notify={notify} />}
-        {view === 'events' && <EventsView key={`ev-${authVersion}`} notify={notify} />}
-        {view === 'digest' && <DigestView key={`dg-${authVersion}`} notify={notify} />}
+        {view === 'events' && <EventsView key={`ev-${authVersion}`} notify={notify} onAsk={openAskWithPrompt} />}
+        {view === 'digest' && <DigestView key={`dg-${authVersion}`} notify={notify} onAsk={openAskWithPrompt} />}
         {view === 'sources' && <SourcesView key={`sr-${authVersion}`} notify={notify} />}
         {view === 'preferences' && <PreferencesView key={`pf-${authVersion}`} notify={notify} />}
       </main>
@@ -142,6 +152,7 @@ function App() {
 function viewTitle(view) {
   return {
     overview: '今日编辑台',
+    ask: '情报问答',
     news: '新闻流',
     events: '事件聚合',
     digest: '每日早报',
@@ -160,7 +171,7 @@ function NavItem({ icon, label, active, onClick }) {
   )
 }
 
-function Overview({ notify, onNavigate }) {
+function Overview({ notify, onNavigate, onAsk }) {
   const [data, setData] = useState({ news: [], events: [], sources: [], digest: null, status: null })
   const [loading, setLoading] = useState(true)
   const [collecting, setCollecting] = useState(false)
@@ -220,6 +231,9 @@ function Overview({ notify, onNavigate }) {
             </button>
             <button className="hero-ghost" onClick={() => onNavigate('digest')}>
               <FileText size={14} /> 查看今日早报
+            </button>
+            <button className="hero-ghost" onClick={() => onAsk('')}>
+              <MessageSquareText size={14} /> 情报问答
             </button>
           </div>
         </div>
@@ -377,7 +391,7 @@ function NewsView({ notify }) {
   )
 }
 
-function EventsView({ notify }) {
+function EventsView({ notify, onAsk }) {
   const [items, setItems] = useState([])
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
@@ -460,6 +474,13 @@ function EventsView({ notify }) {
                       <span><Tag size={12} />{item.category || '未分类'}</span>
                       <span>{articles.length} 篇来源报道</span>
                       <span><Clock3 size={12} />{formatDate(item.last_seen_at)}</span>
+                      <button
+                        type="button"
+                        className="inline-ask-btn"
+                        onClick={() => onAsk(`请基于新闻库梳理并分析「${item.canonical_title}」的最新进展、核心影响与历史脉络。`)}
+                      >
+                        <MessageSquareText size={12} />向 AI 追问
+                      </button>
                     </div>
                     {isOpen && articles.length > 0 && (
                       <div className="event-articles">
@@ -489,7 +510,7 @@ function EventsView({ notify }) {
   )
 }
 
-function DigestView({ notify }) {
+function DigestView({ notify, onAsk }) {
   const [history, setHistory] = useState([])
   const [selectedDate, setSelectedDate] = useState('')
   const [digest, setDigest] = useState(null)
@@ -566,6 +587,12 @@ function DigestView({ notify }) {
           </button>
           <button className="secondary-button" disabled={busy} onClick={() => runAction(sendPath, '早报推送')}>
             <Send size={15} />推送企业微信
+          </button>
+          <button
+            className="secondary-button"
+            onClick={() => onAsk(`请结合 ${selectedDate || '今日'} 的早报内容，帮我重点拆解最值得关注的 3 个趋势和潜在影响。`)}
+          >
+            <MessageSquareText size={15} />追问早报
           </button>
         </div>
       </section>
@@ -990,6 +1017,499 @@ function KeyModal({ value, authError, onSave, onClose }) {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+function createSessionKey() {
+  return `web-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+
+const STARTER_PROMPTS = [
+  {
+    tag: '今日早报',
+    text: '今天早报里最值得关注的 3 件事是什么？各自有什么影响？',
+  },
+  {
+    tag: '语义检索',
+    text: '最近 AI 安全与模型发布领域有哪些重要进展？',
+  },
+  {
+    tag: '事件脉络',
+    text: '帮我梳理近期芯片出口管制或科技监管相关的事件时间线。',
+  },
+  {
+    tag: '商业财经',
+    text: '最近有哪些值得留意的科技并购、消费或财经风险信号？',
+  },
+]
+
+const TOOL_LABELS = {
+  semantic_search_news: '语义检索',
+  search_news: '关键词搜索',
+  get_latest_news: '最新新闻',
+  get_news_by_category: '领域新闻',
+  get_news_detail: '正文详情',
+  search_events: '事件检索',
+  get_event_timeline: '事件时间线',
+  get_daily_digest: '读取早报',
+  analyze_news: '深度分析',
+  summarize_news: '单篇摘要',
+}
+
+function formatToolCallBadge(call) {
+  const fn = call?.function || {}
+  const name = fn.name || ''
+  const label = TOOL_LABELS[name] || name || '工具检索'
+  let args = fn.arguments
+  if (typeof args === 'string') {
+    try { args = JSON.parse(args) } catch { args = {} }
+  }
+  const detail = args?.query || args?.category || args?.digest_date || ''
+  return detail ? `${label} · ${String(detail).slice(0, 24)}` : label
+}
+
+function renderInlineMarkdown(text) {
+  const tokens = []
+  const pattern = /(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|(https?:\/\/[^\s<>"')\]]+))/g
+  let lastIndex = 0
+  let match
+  let key = 0
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push(text.slice(lastIndex, match.index))
+    }
+    if (match[2] && match[3]) {
+      tokens.push(
+        <a key={key++} href={match[3]} target="_blank" rel="noreferrer" className="md-link">
+          {match[2]}<ArrowUpRight size={11} />
+        </a>
+      )
+    } else if (match[4]) {
+      tokens.push(<strong key={key++}>{match[4]}</strong>)
+    } else if (match[5]) {
+      tokens.push(<code key={key++} className="md-code">{match[5]}</code>)
+    } else if (match[6]) {
+      tokens.push(
+        <a key={key++} href={match[6]} target="_blank" rel="noreferrer" className="md-link">
+          原文链接<ArrowUpRight size={11} />
+        </a>
+      )
+    }
+    lastIndex = pattern.lastIndex
+  }
+  if (lastIndex < text.length) {
+    tokens.push(text.slice(lastIndex))
+  }
+  return tokens
+}
+
+function SimpleMarkdown({ text }) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const blocks = []
+  let i = 0
+  let key = 0
+
+  while (i < lines.length) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      i += 1
+      continue
+    }
+    if (/^#{1,4}\s+/.test(trimmed)) {
+      const heading = trimmed.replace(/^#{1,4}\s+/, '')
+      blocks.push(<h4 key={key++} className="md-heading">{renderInlineMarkdown(heading)}</h4>)
+      i += 1
+      continue
+    }
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines = []
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''))
+        i += 1
+      }
+      blocks.push(
+        <blockquote key={key++} className="md-quote">
+          {quoteLines.map((line, idx) => <p key={idx}>{renderInlineMarkdown(line)}</p>)}
+        </blockquote>
+      )
+      continue
+    }
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items = []
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*•]\s+/, ''))
+        i += 1
+      }
+      blocks.push(
+        <ul key={key++} className="md-list">
+          {items.map((item, idx) => <li key={idx}>{renderInlineMarkdown(item)}</li>)}
+        </ul>
+      )
+      continue
+    }
+    if (/^\d+[.)、]\s+/.test(trimmed)) {
+      const items = []
+      while (i < lines.length && /^\d+[.)、]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+[.)、]\s+/, ''))
+        i += 1
+      }
+      blocks.push(
+        <ol key={key++} className="md-list ordered">
+          {items.map((item, idx) => <li key={idx}>{renderInlineMarkdown(item)}</li>)}
+        </ol>
+      )
+      continue
+    }
+    const paraLines = []
+    while (
+      i < lines.length
+      && lines[i].trim()
+      && !/^#{1,4}\s+/.test(lines[i].trim())
+      && !/^>\s?/.test(lines[i].trim())
+      && !/^[-*•]\s+/.test(lines[i].trim())
+      && !/^\d+[.)、]\s+/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i].trim())
+      i += 1
+    }
+    blocks.push(
+      <p key={key++} className="md-para">
+        {paraLines.map((line, idx) => (
+          <React.Fragment key={idx}>
+            {idx > 0 && <br />}
+            {renderInlineMarkdown(line)}
+          </React.Fragment>
+        ))}
+      </p>
+    )
+  }
+
+  return <div className="md-body">{blocks}</div>
+}
+
+function AskView({ notify, seed, onConsumeSeed }) {
+  const [conversations, setConversations] = useState([])
+  const [loadingList, setLoadingList] = useState(true)
+  const [sessionKey, setSessionKey] = useState(() => createSessionKey())
+  const [messages, setMessages] = useState([])
+  const [loadingThread, setLoadingThread] = useState(false)
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [sysStatus, setSysStatus] = useState(null)
+  const [showMobileHistory, setShowMobileHistory] = useState(false)
+  const threadEndRef = useRef(null)
+  const inputRef = useRef(null)
+
+  const loadConversations = useCallback(async () => {
+    setLoadingList(true)
+    try {
+      const [list, status] = await Promise.all([
+        api('/api/agent/conversations?limit=30'),
+        api('/api/system/status').catch(() => null),
+      ])
+      setConversations(list)
+      if (status) setSysStatus(status)
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setLoadingList(false)
+    }
+  }, [notify])
+
+  useEffect(() => { loadConversations() }, [loadConversations])
+
+  useEffect(() => {
+    if (seed?.prompt) {
+      setSessionKey(createSessionKey())
+      setMessages([])
+      setInput(seed.prompt)
+      onConsumeSeed?.()
+      window.setTimeout(() => inputRef.current?.focus(), 40)
+    }
+  }, [seed, onConsumeSeed])
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [messages, sending])
+
+  const openConversation = async (key) => {
+    if (sending) return
+    setSessionKey(key)
+    setShowMobileHistory(false)
+    setLoadingThread(true)
+    try {
+      const detail = await api(`/api/agent/conversations/${encodeURIComponent(key)}`)
+      setMessages(detail.messages || [])
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setLoadingThread(false)
+    }
+  }
+
+  const startNewChat = () => {
+    if (sending) return
+    setSessionKey(createSessionKey())
+    setMessages([])
+    setShowMobileHistory(false)
+    window.setTimeout(() => inputRef.current?.focus(), 40)
+  }
+
+  const removeConversation = async (event, key) => {
+    event.stopPropagation()
+    if (sending) return
+    try {
+      await api(`/api/agent/conversations/${encodeURIComponent(key)}`, { method: 'DELETE' })
+      setConversations((prev) => prev.filter((item) => item.session_key !== key))
+      if (sessionKey === key) {
+        setSessionKey(createSessionKey())
+        setMessages([])
+      }
+      notify('已删除该会话')
+    } catch (error) {
+      notify(error.message, 'error')
+    }
+  }
+
+  const sendMessage = async (rawText) => {
+    const text = (rawText ?? input).trim()
+    if (!text || sending) return
+    const activeKey = sessionKey
+    const tempUserId = `u-${Date.now()}`
+    setInput('')
+    setSending(true)
+    setMessages((prev) => [
+      ...prev,
+      { id: tempUserId, role: 'user', content: text, tool_calls: [], sources: [], created_at: new Date().toISOString() },
+    ])
+    try {
+      const res = await api('/api/agent/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, session_key: activeKey }),
+      })
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          content: res.content,
+          tool_calls: res.tool_calls || [],
+          sources: res.sources || [],
+          created_at: new Date().toISOString(),
+        },
+      ])
+      const list = await api('/api/agent/conversations?limit=30').catch(() => null)
+      if (list) setConversations(list)
+    } catch (error) {
+      notify(error.message, 'error')
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          content: `请求未完成：${error.message}`,
+          tool_calls: [],
+          sources: [],
+          isError: true,
+          created_at: new Date().toISOString(),
+        },
+      ])
+    } finally {
+      setSending(false)
+      window.setTimeout(() => inputRef.current?.focus(), 40)
+    }
+  }
+
+  const handleKeyDown = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) {
+      event.preventDefault()
+      sendMessage()
+    }
+  }
+
+  const ragReady = !!sysStatus?.embedding?.configured
+  const modelName = sysStatus?.llm?.model || 'deepseek-chat'
+
+  return (
+    <div className="ask-layout">
+      <aside className={`content-panel ask-sidebar ${showMobileHistory ? 'mobile-open' : ''}`}>
+        <div className="ask-sidebar-head">
+          <button type="button" className="primary-button full" disabled={sending} onClick={startNewChat}>
+            <Plus size={15} />新建对话
+          </button>
+        </div>
+        <div className="ask-conv-list">
+          {loadingList ? (
+            <div className="ask-list-note"><RefreshCw size={13} className="spin" />读取会话…</div>
+          ) : conversations.length ? (
+            conversations.map((conv) => (
+              <div
+                key={conv.session_key}
+                role="button"
+                tabIndex={0}
+                className={`ask-conv-item ${conv.session_key === sessionKey ? 'active' : ''}`}
+                onClick={() => openConversation(conv.session_key)}
+                onKeyDown={(e) => e.key === 'Enter' && openConversation(conv.session_key)}
+              >
+                <div className="ask-conv-copy">
+                  <strong>{conv.title}</strong>
+                  <small>{conv.message_count} 条 · {formatDate(conv.updated_at || conv.created_at)}</small>
+                </div>
+                <button
+                  type="button"
+                  className="ask-conv-del"
+                  title="删除会话"
+                  aria-label="删除会话"
+                  onClick={(e) => removeConversation(e, conv.session_key)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))
+          ) : (
+            <div className="ask-list-note">暂无历史会话，直接向右提问即可自动保存。</div>
+          )}
+        </div>
+      </aside>
+
+      <section className="content-panel ask-stage">
+        <header className="ask-stage-bar">
+          <div className="ask-stage-status">
+            <span className={`rag-pill ${ragReady ? 'ready' : ''}`}>
+              <Search size={12} />
+              {ragReady ? `RAG 向量检索已就绪 (${sysStatus.embedding.model})` : '关键词检索模式'}
+            </span>
+            <span className="model-pill">{modelName}</span>
+          </div>
+          <div className="ask-stage-actions">
+            <button
+              type="button"
+              className="secondary-button mobile-history-toggle"
+              onClick={() => setShowMobileHistory((v) => !v)}
+            >
+              <Clock3 size={14} />历史 ({conversations.length})
+            </button>
+            <button type="button" className="secondary-button" disabled={sending} onClick={startNewChat}>
+              <Plus size={14} />新会话
+            </button>
+          </div>
+        </header>
+
+        <div className="ask-thread">
+          {loadingThread ? (
+            <Loading />
+          ) : messages.length === 0 ? (
+            <div className="ask-welcome">
+              <p className="eyebrow">NEWSROOM INTELLIGENCE Q&amp;A</p>
+              <h2>直接向你的新闻库提问</h2>
+              <p className="ask-welcome-sub">
+                回答严格基于已采集的新闻、聚类事件与每日早报，自动调用语义检索与 30 天事件时间线，并附上可溯源的原文链接。
+              </p>
+              <div className="starter-grid">
+                {STARTER_PROMPTS.map((item) => (
+                  <button
+                    key={item.text}
+                    type="button"
+                    className="starter-card"
+                    disabled={sending}
+                    onClick={() => sendMessage(item.text)}
+                  >
+                    <span className="starter-tag">{item.tag}</span>
+                    <strong>{item.text}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="ask-messages">
+              {messages.map((msg) => (
+                <article
+                  key={msg.id}
+                  className={`ask-msg ${msg.role === 'user' ? 'user' : 'assistant'} ${msg.isError ? 'is-error' : ''}`}
+                >
+                  {msg.role === 'user' ? (
+                    <div className="user-bubble">{msg.content}</div>
+                  ) : (
+                    <div className="assistant-card">
+                      <div className="assistant-head">
+                        <span className="assistant-label"><Sparkles size={13} />情报助手</span>
+                        {msg.tool_calls?.length > 0 && (
+                          <div className="tool-trace-bar">
+                            {msg.tool_calls.map((call, idx) => (
+                              <span key={call.id || idx} className="tool-chip">
+                                <Search size={11} />{formatToolCallBadge(call)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <SimpleMarkdown text={msg.content} />
+                      {msg.sources?.length > 0 && (
+                        <div className="source-chips">
+                          <span className="source-chips-label">参考信源</span>
+                          <div className="source-chip-list">
+                            {msg.sources.map((src, idx) => (
+                              <a
+                                key={src.url || idx}
+                                href={src.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="source-chip"
+                              >
+                                {src.source_name && <em>{src.source_name}</em>}
+                                <span>{src.title}</span>
+                                <ArrowUpRight size={12} />
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+              {sending && (
+                <article className="ask-msg assistant">
+                  <div className="assistant-card thinking">
+                    <RefreshCw size={14} className="spin" />
+                    <span>正在检索新闻与事件库并生成回答…</span>
+                  </div>
+                </article>
+              )}
+              <div ref={threadEndRef} />
+            </div>
+          )}
+        </div>
+
+        <form
+          className="ask-composer"
+          onSubmit={(event) => {
+            event.preventDefault()
+            sendMessage()
+          }}
+        >
+          <textarea
+            ref={inputRef}
+            rows={2}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={handleKeyDown}
+            disabled={sending}
+            placeholder="输入想查的新闻、事件脉络或早报问题…（Enter 发送，Shift+Enter 换行）"
+            maxLength={4000}
+          />
+          <div className="ask-composer-foot">
+            <small>{input.length} / 4000</small>
+            <button type="submit" className="primary-button" disabled={sending || !input.trim()}>
+              {sending ? <RefreshCw size={14} className="spin" /> : <Send size={14} />}
+              {sending ? '思考中…' : '发送提问'}
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   )
 }

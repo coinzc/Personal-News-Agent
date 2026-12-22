@@ -145,3 +145,83 @@ def test_app_lifespan_disposes_database_engine_if_container_close_fails(monkeypa
             pass
 
     assert calls == ["container", "database"]
+
+
+def test_agent_conversations_and_chat_error_mapping() -> None:
+    from app.llm.client import LLMRateLimitError, LLMTimeoutError
+
+    app = create_app(Settings(database_url="sqlite+aiosqlite:///./test.db", admin_api_key="admin-secret"))
+    headers = {"X-API-Key": "admin-secret"}
+
+    class FakeContainer:
+        agent_available = True
+
+        async def chat(self, message: str, *, session_key: str):
+            if message == "timeout":
+                raise LLMTimeoutError("timed out")
+            if message == "ratelimit":
+                raise LLMRateLimitError("rate limited")
+            return SimpleNamespace(
+                content="已检索到相关新闻。",
+                conversation_id="conv-1",
+                tool_calls=[{"id": "c1", "function": {"name": "semantic_search_news", "arguments": {"query": "AI"}}}],
+                sources=[{"title": "AI Headline", "url": "https://example.test/ai", "source_name": "OpenAI Blog"}],
+            )
+
+        async def list_conversations(self, *, limit: int = 30):
+            return [
+                {
+                    "id": "conv-1",
+                    "session_key": "web-1",
+                    "title": "AI 最新进展",
+                    "message_count": 2,
+                    "created_at": "2026-12-22T08:00:00+00:00",
+                    "updated_at": "2026-12-22T08:01:00+00:00",
+                }
+            ]
+
+        async def get_conversation(self, session_key: str):
+            if session_key != "web-1":
+                return None
+            return {
+                "id": "conv-1",
+                "session_key": "web-1",
+                "title": "AI 最新进展",
+                "messages": [
+                    {"id": "m1", "role": "user", "content": "AI 最新进展", "tool_calls": [], "sources": []},
+                    {
+                        "id": "m2",
+                        "role": "assistant",
+                        "content": "已检索到相关新闻。",
+                        "tool_calls": [],
+                        "sources": [{"title": "AI Headline", "url": "https://example.test/ai"}],
+                    },
+                ],
+            }
+
+        async def delete_conversation(self, session_key: str) -> bool:
+            return session_key == "web-1"
+
+    with TestClient(app) as client:
+        app.state.container = FakeContainer()
+        assert client.get("/api/agent/conversations").status_code == 401
+
+        chat_ok = client.post("/api/agent/chat", headers=headers, json={"message": "AI 动态", "session_key": "web-1"})
+        assert chat_ok.status_code == 200
+        assert chat_ok.json()["sources"][0]["url"] == "https://example.test/ai"
+
+        assert client.post("/api/agent/chat", headers=headers, json={"message": "timeout"}).status_code == 504
+        assert client.post("/api/agent/chat", headers=headers, json={"message": "ratelimit"}).status_code == 429
+
+        listed = client.get("/api/agent/conversations", headers=headers)
+        assert listed.status_code == 200
+        assert listed.json()[0]["session_key"] == "web-1"
+
+        detail = client.get("/api/agent/conversations/web-1", headers=headers)
+        assert detail.status_code == 200
+        assert len(detail.json()["messages"]) == 2
+        assert client.get("/api/agent/conversations/missing", headers=headers).status_code == 404
+
+        assert client.delete("/api/agent/conversations/web-1", headers=headers).status_code == 204
+        assert client.delete("/api/agent/conversations/missing", headers=headers).status_code == 404
+

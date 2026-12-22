@@ -9,13 +9,20 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.conversation import AgentConversation, AgentMessage
 
 DEFAULT_MAX_HISTORY_MESSAGES = 24
+
+
+def _derive_conversation_title(user_message: str, *, max_chars: int = 42) -> str:
+    compact = " ".join(user_message.split()).strip()
+    if len(compact) <= max_chars:
+        return compact or "新对话"
+    return compact[: max_chars - 1].rstrip() + "…"
 
 
 def _normalize_wire_tool_calls(raw_calls: Any) -> list[dict[str, Any]]:
@@ -225,10 +232,15 @@ class SQLAlchemyConversationMemory(AgentMemory):
                 user_id=self.user_id,
                 session_key=session_key,
                 channel=self.channel,
+                title=_derive_conversation_title(user_message),
                 messages=[],
             )
             self.session.add(conversation)
             await self.session.flush()
+        elif not conversation.title:
+            conversation.title = _derive_conversation_title(user_message)
+        conversation.updated_at = datetime.now(UTC)
+
         if turn_messages:
             for item in turn_messages:
                 role = str(item.get("role", "assistant"))
@@ -236,6 +248,10 @@ class SQLAlchemyConversationMemory(AgentMemory):
                 metadata: dict[str, object] = {}
                 if role == "assistant" and item.get("tool_calls"):
                     metadata["tool_calls"] = _normalize_wire_tool_calls(item["tool_calls"])
+                if role == "assistant" and item.get("used_tools"):
+                    metadata["used_tools"] = list(item["used_tools"])
+                if role == "assistant" and item.get("sources"):
+                    metadata["sources"] = list(item["sources"])
                 conversation.messages.append(
                     AgentMessage(
                         role=role,
@@ -261,6 +277,102 @@ class SQLAlchemyConversationMemory(AgentMemory):
             assistant_message=assistant_message,
             tool_calls=tool_calls,
         )
+
+    @staticmethod
+    def _visible_messages(messages: list[AgentMessage]) -> list[dict[str, Any]]:
+        visible: list[dict[str, Any]] = []
+        for msg in messages:
+            if msg.role == "user":
+                visible.append(
+                    {
+                        "id": str(msg.id),
+                        "role": "user",
+                        "content": msg.content,
+                        "tool_calls": [],
+                        "sources": [],
+                        "created_at": msg.created_at.isoformat() if msg.created_at else None,
+                    }
+                )
+            elif msg.role == "assistant":
+                # Skip intermediate assistant messages that only requested tool calls.
+                if msg.message_metadata.get("tool_calls") and not msg.content.strip():
+                    continue
+                if not msg.content.strip():
+                    continue
+                used_tools = msg.message_metadata.get("used_tools")
+                raw_sources = msg.message_metadata.get("sources")
+                visible.append(
+                    {
+                        "id": str(msg.id),
+                        "role": "assistant",
+                        "content": msg.content,
+                        "tool_calls": list(used_tools) if isinstance(used_tools, list) else [],
+                        "sources": list(raw_sources) if isinstance(raw_sources, list) else [],
+                        "created_at": msg.created_at.isoformat() if msg.created_at else None,
+                    }
+                )
+        return visible
+
+    async def list_conversations(self, *, limit: int = 30) -> list[dict[str, Any]]:
+        statement = (
+            select(AgentConversation)
+            .options(selectinload(AgentConversation.messages))
+            .where(AgentConversation.user_id == self.user_id)
+            .order_by(desc(AgentConversation.updated_at), desc(AgentConversation.created_at))
+            .limit(max(1, min(limit, 100)))
+        )
+        rows = list((await self.session.scalars(statement)).all())
+        summaries: list[dict[str, Any]] = []
+        for conv in rows:
+            visible = self._visible_messages(list(conv.messages))
+            first_user = next((m["content"] for m in visible if m["role"] == "user"), "")
+            title = conv.title or _derive_conversation_title(first_user)
+            summaries.append(
+                {
+                    "id": str(conv.id),
+                    "session_key": conv.session_key,
+                    "title": title,
+                    "message_count": len(visible),
+                    "created_at": conv.created_at.isoformat() if conv.created_at else None,
+                    "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
+                }
+            )
+        return summaries
+
+    async def get_conversation_detail(self, session_key: str) -> dict[str, Any] | None:
+        statement = (
+            select(AgentConversation)
+            .options(selectinload(AgentConversation.messages))
+            .where(
+                AgentConversation.user_id == self.user_id,
+                AgentConversation.session_key == session_key,
+            )
+        )
+        conv = cast(AgentConversation | None, await self.session.scalar(statement))
+        if conv is None:
+            return None
+        visible = self._visible_messages(list(conv.messages))
+        first_user = next((m["content"] for m in visible if m["role"] == "user"), "")
+        return {
+            "id": str(conv.id),
+            "session_key": conv.session_key,
+            "title": conv.title or _derive_conversation_title(first_user),
+            "messages": visible,
+            "created_at": conv.created_at.isoformat() if conv.created_at else None,
+            "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
+        }
+
+    async def delete_conversation(self, session_key: str) -> bool:
+        statement = select(AgentConversation).where(
+            AgentConversation.user_id == self.user_id,
+            AgentConversation.session_key == session_key,
+        )
+        conv = cast(AgentConversation | None, await self.session.scalar(statement))
+        if conv is None:
+            return False
+        await self.session.delete(conv)
+        await self.session.commit()
+        return True
 
 
 __all__ = [

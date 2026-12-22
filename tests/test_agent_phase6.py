@@ -215,3 +215,87 @@ async def test_sqlalchemy_memory_strips_orphaned_legacy_tool_calls(tmp_path) -> 
         assert await session.scalar(select(func.count()).select_from(AgentConversation)) == 1
         assert await session.scalar(select(func.count()).select_from(AgentMessage)) == 2
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_agent_extracts_rag_sources_and_manages_conversation_lifecycle(tmp_path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'agent-rag-sessions.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        user = User(display_name="RAG Q&A user")
+        session.add(user)
+        await session.commit()
+
+        class RAGFakeService(FakeNewsService):
+            async def semantic_search_news(self, query, *, days=14, category=None, limit=8):
+                self.calls.append(("semantic_search_news", (query, days, category, limit)))
+                return [
+                    {
+                        "title": "OpenAI 发布 GPT-6.2 Cyber",
+                        "url": "https://openai.com/index/gpt-6-2-cyber",
+                        "source_name": "OpenAI Blog",
+                        "category": "AI",
+                        "published_at": "2026-12-22T00:00:00+00:00",
+                    },
+                    {
+                        "title": "Duplicate URL should dedupe",
+                        "url": "https://openai.com/index/gpt-6-2-cyber",
+                        "source_name": "OpenAI Blog",
+                        "category": "AI",
+                    },
+                ]
+
+            async def get_event_timeline(self, *, query=None, event_id=None, days=30, limit=10):
+                self.calls.append(("get_event_timeline", (query, event_id, days, limit)))
+                return [
+                    {
+                        "canonical_title": "美芯片出口管制升级",
+                        "category": "科技",
+                        "articles": [
+                            {
+                                "title": "Congress passes chip export bills",
+                                "url": "https://www.theverge.com/chip-bills",
+                                "source_name": "The Verge",
+                            }
+                        ],
+                    }
+                ]
+
+        memory = SQLAlchemyConversationMemory(session, user.id, channel="api")
+        service = RAGFakeService()
+        llm = MockAgentLLM(
+            [
+                response(
+                    calls=[
+                        LLMToolCall(id="call-rag-1", name="semantic_search_news", arguments={"query": "AI 安全"}),
+                        LLMToolCall(id="call-rag-2", name="get_event_timeline", arguments={"query": "芯片出口"}),
+                    ]
+                ),
+                response("综合检索结果，近期 AI 安全与芯片出口管制同步升温。"),
+            ]
+        )
+        agent = NewsAgent(llm, build_news_tool_registry(service), memory)
+        result = await agent.handle("最近 AI 安全和芯片出口有什么动态？", session_key="web-qa-1")
+
+        assert len(result.sources) == 2
+        assert result.sources[0]["url"] == "https://openai.com/index/gpt-6-2-cyber"
+        assert result.sources[1]["url"] == "https://www.theverge.com/chip-bills"
+
+        listed = await memory.list_conversations()
+        assert len(listed) == 1
+        assert listed[0]["session_key"] == "web-qa-1"
+        assert listed[0]["title"] == "最近 AI 安全和芯片出口有什么动态？"
+        assert listed[0]["message_count"] == 2
+
+        detail = await memory.get_conversation_detail("web-qa-1")
+        assert detail is not None
+        assert [m["role"] for m in detail["messages"]] == ["user", "assistant"]
+        assert len(detail["messages"][1]["tool_calls"]) == 2
+        assert len(detail["messages"][1]["sources"]) == 2
+
+        assert await memory.delete_conversation("web-qa-1") is True
+        assert await memory.delete_conversation("web-qa-1") is False
+        assert await memory.list_conversations() == []
+    await engine.dispose()
+

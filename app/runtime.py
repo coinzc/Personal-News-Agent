@@ -140,6 +140,24 @@ class ApplicationContainer:
             )
             return await agent.handle(message, session_key=session_key)
 
+    async def list_conversations(self, *, limit: int = 30) -> list[dict[str, Any]]:
+        async with self.session_factory() as session:
+            user = await self._default_user(session)
+            memory = SQLAlchemyConversationMemory(session, user.id, channel="api")
+            return await memory.list_conversations(limit=limit)
+
+    async def get_conversation(self, session_key: str) -> dict[str, Any] | None:
+        async with self.session_factory() as session:
+            user = await self._default_user(session)
+            memory = SQLAlchemyConversationMemory(session, user.id, channel="api")
+            return await memory.get_conversation_detail(session_key)
+
+    async def delete_conversation(self, session_key: str) -> bool:
+        async with self.session_factory() as session:
+            user = await self._default_user(session)
+            memory = SQLAlchemyConversationMemory(session, user.id, channel="api")
+            return await memory.delete_conversation(session_key)
+
     async def generate_daily_digest(self, digest_date: date | None = None, *, force: bool = False) -> Any:
         async with self.session_factory() as session:
             user = await self._default_user(session)
