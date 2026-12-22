@@ -447,3 +447,52 @@ def test_compact_delivery_tiered_layout_cleans_rss_tails_parroted_summaries_and_
     assert "<font" not in plain
     assert "**" not in plain
 
+
+def test_compact_delivery_caps_oversized_summary_and_trend_at_sentence_boundary() -> None:
+    long_summary = (
+        "OpenAI 推出面向漏洞发现与修补的 GPT-6.2 Cyber 模型，并在多项基准上大幅领先。"
+        "该模型面向 Daybreak Red 客户开放，可直接分析并修补编译后的二进制文件与路由器固件。"
+        "内部测试显示它在 ExploitBench Plus 上达到 82.7% 的成功率，且输出 token 显著低于竞品。"
+        "该团队还在多款操作系统和企业防火墙上验证了零日漏洞发现与自动修补能力。"
+        "后续还有大量补充测试细节与超长附录尾巴说明。" * 8
+    )
+    long_trend = (
+        "AI 厂商进入安全与科学计算密集发布期，同时治理风险上升。"
+        "美国国会通过芯片出口管制法案，数据版权诉讼进入新阶段。"
+        "消费与并购市场呈现分化信号，资本向核心赛道集中。" * 6
+    )
+    digest = DailyDigest(
+        digest_date=date(2026, 12, 22),
+        timezone="Asia/Shanghai",
+        status="completed",
+        sections={
+            "window": {"label": "12-21 08:00 至 12-22 08:00"},
+            "trend_analysis": long_trend,
+            "categories": {
+                "AI": [
+                    {
+                        "event_id": "ev-long",
+                        "title": "OpenAI 发布 GPT-6.2 Cyber",
+                        "summary": long_summary,
+                        "why_it_matters": "标志前沿模型加速切入专业安全运维场景。",
+                        "published_at": "2026-12-22 02:00",
+                        "importance_score": 90.0,
+                        "source_name": "OpenAI Blog",
+                        "url": "https://openai.com/index/gpt-6-2-cyber",
+                    }
+                ]
+            },
+        },
+    )
+
+    md = DigestDeliveryService.compact_content(digest)
+    blocks = md.split("\n\n")
+    trend_body = blocks[1].splitlines()[1]
+    summary_line = blocks[3].splitlines()[1]
+    assert len(trend_body) <= 220
+    assert trend_body.endswith("。")
+    assert len(summary_line) <= 200
+    assert summary_line.endswith("。")
+    assert "后续还有大量补充测试细节" not in summary_line
+
+

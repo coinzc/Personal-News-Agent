@@ -15,6 +15,10 @@ from app.models.digest import DailyDigest
 logger = logging.getLogger(__name__)
 _DELIVERY_LOCK_TIMEOUT_SECONDS = 600
 _DEFAULT_DEEP_READ_LIMIT = 3
+_MAX_TREND_DISPLAY_CHARS = 220
+_MAX_DEEP_SUMMARY_CHARS = 200
+_MAX_DEEP_INSIGHT_CHARS = 90
+_MAX_DEEP_SUBNOTE_CHARS = 80
 
 
 class _DeliveryLock(Protocol):
@@ -98,6 +102,29 @@ def _clean_summary_text(value: object, *, title: str) -> str:
     if norm_title and norm_summary in norm_title:
         return ""
     return cleaned
+
+
+def _trim_to_sentence_budget(text: str, *, max_chars: int) -> str:
+    """Keep concise text intact; trim abnormally long blobs at a clean sentence boundary."""
+
+    if not text or len(text) <= max_chars:
+        return text
+    window = text[:max_chars]
+    min_cut = max_chars // 2
+    best = -1
+    for sep in ("。", "！", "？", "；", ". ", "! ", "? "):
+        pos = window.rfind(sep)
+        if pos >= min_cut:
+            end = pos + len(sep.rstrip())
+            if end > best:
+                best = end
+    if best > 0:
+        return window[:best].rstrip()
+    for sep in ("，", ",", "、"):
+        pos = window.rfind(sep)
+        if pos >= min_cut:
+            return window[:pos].rstrip("，,、 ") + "…"
+    return window[: max_chars - 1].rstrip() + "…"
 
 
 def _escape_md_link_text(text: str) -> str:
@@ -242,7 +269,10 @@ class DigestDeliveryService:
         if raw_trend.startswith("今日覆盖领域："):
             trend = "今日覆盖领域：" + ("、".join(active_categories) or "暂无新闻数据") + "。"
         else:
-            trend = _clean_display_text(raw_trend, fallback="暂无趋势分析")
+            trend = _trim_to_sentence_budget(
+                _clean_display_text(raw_trend, fallback="暂无趋势分析"),
+                max_chars=_MAX_TREND_DISPLAY_CHARS,
+            )
         blocks.append(f"**📌 今日脉络**\n{trend}" if markdown else f"📌 今日脉络\n{trend}")
 
         deep_entries, flash_entries = DigestDeliveryService._partition_entries(
@@ -328,7 +358,10 @@ class DigestDeliveryService:
         markdown: bool,
     ) -> str:
         clean_title = _clean_display_text(row.get("title"), fallback="未命名新闻")
-        clean_summary = _clean_summary_text(row.get("summary"), title=clean_title)
+        clean_summary = _trim_to_sentence_budget(
+            _clean_summary_text(row.get("summary"), title=clean_title),
+            max_chars=_MAX_DEEP_SUMMARY_CHARS,
+        )
         primary_url = _primary_url(row)
         sources = _extract_sources(row)
         source_label = " / ".join(name for name, _ in sources if name) or str(row.get("source_name") or "未知来源")
@@ -354,15 +387,23 @@ class DigestDeliveryService:
 
         quote_prefix = "> " if markdown else ""
         if row.get("why_it_matters"):
-            lines.append(f"{quote_prefix}💡 影响研判：{_clean_display_text(row.get('why_it_matters'), fallback='')}")
+            why_text = _trim_to_sentence_budget(
+                _clean_display_text(row.get("why_it_matters"), fallback=""),
+                max_chars=_MAX_DEEP_INSIGHT_CHARS,
+            )
+            lines.append(f"{quote_prefix}💡 影响研判：{why_text}")
         if row.get("source_perspectives"):
-            lines.append(
-                f"{quote_prefix}🔍 多源视角：{_clean_display_text(row.get('source_perspectives'), fallback='')}"
+            persp_text = _trim_to_sentence_budget(
+                _clean_display_text(row.get("source_perspectives"), fallback=""),
+                max_chars=_MAX_DEEP_SUBNOTE_CHARS,
             )
+            lines.append(f"{quote_prefix}🔍 多源视角：{persp_text}")
         if row.get("historical_context"):
-            lines.append(
-                f"{quote_prefix}🕰️ 脉络延续：{_clean_display_text(row.get('historical_context'), fallback='')}"
+            hist_text = _trim_to_sentence_budget(
+                _clean_display_text(row.get("historical_context"), fallback=""),
+                max_chars=_MAX_DEEP_SUBNOTE_CHARS,
             )
+            lines.append(f"{quote_prefix}🕰️ 脉络延续：{hist_text}")
 
         if markdown:
             linked_sources = [(name, url) for name, url in sources if url]

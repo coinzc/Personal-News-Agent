@@ -332,3 +332,49 @@ async def test_preferences_api_routes(tmp_path) -> None:
     assert profile.adjust_score(70.0, "AI written in Rust") == 90.0
     assert profile.is_muted("Daily SPAM digest") is True
     await engine.dispose()
+
+
+def test_llm_briefing_schemas_coerce_sentence_lists_and_overlong_tags() -> None:
+    from app.llm.schemas import DigestTrendSummary, EventBriefing, NewsSummary
+
+    briefing = EventBriefing.model_validate(
+        {
+            "title_zh": "OpenAI 发布 GPT-6.2 Cyber",
+            "core_facts": [
+                "OpenAI 推出面向漏洞发现与修补的 GPT-6.2 Cyber。",
+                "该模型面向 Daybreak Red 客户开放，并支持固件漏洞修补。",
+            ],
+            "why_it_matters": ["前沿模型正加速切入专业网络安全攻防场景。"],
+            "source_perspectives": "null",
+            "historical_context": [],
+            "corrected_category": "None",
+            "tags": [f"tag{i}" for i in range(12)],
+        }
+    )
+    assert briefing.core_facts == (
+        "OpenAI 推出面向漏洞发现与修补的 GPT-6.2 Cyber。"
+        "该模型面向 Daybreak Red 客户开放，并支持固件漏洞修补。"
+    )
+    assert briefing.why_it_matters == "前沿模型正加速切入专业网络安全攻防场景。"
+    assert briefing.source_perspectives is None
+    assert briefing.historical_context is None
+    assert briefing.corrected_category is None
+    assert len(briefing.tags) == 8
+
+    trend = DigestTrendSummary.model_validate(
+        {
+            "trend_summary": ["AI 安全与监管同步升温。", "芯片出口管制继续收紧。"],
+            "key_themes": "AI安全、芯片出口、大模型、版权、并购、消费、多余主题",
+        }
+    )
+    assert trend.trend_summary == "AI 安全与监管同步升温。芯片出口管制继续收紧。"
+    assert len(trend.key_themes) == 6
+
+    summary = NewsSummary.model_validate(
+        {
+            "title_zh": "测试标题",
+            "summary_zh": ["第一句事实。", "第二句事实。"],
+        }
+    )
+    assert summary.summary_zh == "第一句事实。第二句事实。"
+
